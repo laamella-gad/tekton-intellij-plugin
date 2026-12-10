@@ -41,7 +41,29 @@ import javax.swing.JPanel
 
 /** An entry in the pipeline selector. */
 data class GraphTarget(val kind: String, val name: String, val fileUrl: String) {
-    override fun toString() = "$name ($kind)"
+    /** Tells same-named entries apart (the differing part of their paths); not part of equality. */
+    var detail: String = ""
+
+    override fun toString() = "$name ($kind)" + if (detail.isEmpty()) "" else " · $detail"
+
+    companion object {
+        /**
+         * Sets [detail] on entries that share kind and name: the folders in which their paths differ
+         * (e.g. `0.2` for `task/x/0.2/tests/p.yaml`), or the file name when the folders are equal.
+         */
+        fun disambiguate(targets: List<GraphTarget>): List<GraphTarget> {
+            targets.groupBy { it.kind to it.name }.values.filter { it.size > 1 }.forEach { same ->
+                val dirs = same.map { it.fileUrl.substringAfter("://").split('/').dropLast(1) }
+                val lead = generateSequence(0) { it + 1 }.takeWhile { i -> dirs.all { it.size > i } && dirs.all { it[i] == dirs[0][i] } }.count()
+                val trail = generateSequence(0) { it + 1 }.takeWhile { i -> dirs.all { it.size - i > lead } && dirs.all { it[it.size - 1 - i] == dirs[0][dirs[0].size - 1 - i] } }.count()
+                same.forEachIndexed { k, t ->
+                    val d = dirs[k]
+                    t.detail = d.subList(lead, d.size - trail).joinToString("/").ifEmpty { t.fileUrl.substringAfterLast('/') }
+                }
+            }
+            return targets
+        }
+    }
 }
 
 /** The "Tekton" tool window content (design §8.1). */
@@ -151,9 +173,9 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
     /** Reloads the selector from the project index, then rebuilds the graph. */
     fun reloadTargets(select: GraphTarget? = null) {
         ReadAction.nonBlocking<List<GraphTarget>> {
-            TektonResourceIndex.all(project, setOf("Pipeline", "PipelineRun")).map {
+            GraphTarget.disambiguate(TektonResourceIndex.all(project, setOf("Pipeline", "PipelineRun")).map {
                 GraphTarget(it.resource.kind, it.resource.name, it.resource.source.file)
-            }
+            })
         }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { targets ->
             val wanted = select ?: combo.selectedItem as? GraphTarget
             updatingCombo = true
@@ -167,10 +189,15 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
 
     /** Selects [target] (adding it if the index has not caught up) and shows its graph. */
     fun show(target: GraphTarget) {
-        if ((0 until combo.itemCount).none { combo.getItemAt(it) == target }) combo.addItem(target)
-        stack.clear(); drilled = null; crumb.text = ""
         updatingCombo = true
-        combo.selectedItem = target
+        val items = (0 until combo.itemCount).map { combo.getItemAt(it) }
+        if (items.none { it == target }) {
+            combo.removeAllItems()
+            GraphTarget.disambiguate(items + target).forEach { combo.addItem(it) }
+        }
+        stack.clear(); drilled = null; crumb.text = ""
+        // select the labelled instance in the combo, not the caller's copy (equal, but without detail)
+        combo.selectedItem = (0 until combo.itemCount).map { combo.getItemAt(it) }.first { it == target }
         updatingCombo = false
         rebuild(keepSelection = false)
     }
