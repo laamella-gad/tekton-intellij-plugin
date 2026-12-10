@@ -1,0 +1,7 @@
+<idea-plugin>
+    <id>com.laamella.tekton</id>
+    <name>Tekton Pipelines: Viewer &amp; Lint</name>
+    <vendor url="https://github.com/laamella-gad">Laamella Gad</vendor>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.plugins.yaml</depends>
+</idea-plugin>

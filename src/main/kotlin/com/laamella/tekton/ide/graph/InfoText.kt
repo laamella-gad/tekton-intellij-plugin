@@ -1,0 +1,112 @@
+package com.laamella.tekton.ide.graph
+
+import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities
+import com.laamella.tekton.analysis.*
+import com.laamella.tekton.model.TaskTarget
+
+/** HTML for the info panel and tooltips. */
+object InfoText {
+    private fun esc(s: String) = escapeXmlEntities(s)
+    private fun code(s: String) = "<code>${esc(s)}</code>"
+
+    const val HINT = "Click a task, or a port to trace where its value comes from and where it goes. " +
+        "Ctrl+Click navigates to the YAML."
+
+    fun of(graph: PipelineGraph?, s: Selection?): String {
+        if (graph == null || s == null) return HINT
+        val n = graph.node(s.node) ?: return HINT
+        return when (s) {
+            is Selection.OfNode -> nodeInfo(graph, n)
+            is Selection.OfPort -> {
+                val ports = when {
+                    s.workspace && n is TaskNode -> n.workspaces
+                    s.side == PortSide.IN -> (n as? TaskNode)?.inputs ?: (n as? HasInputs)?.inputs
+                    else -> (n as? TaskNode)?.outputs ?: (n as? HasOutputs)?.outputs
+                } ?: emptyList()
+                val p = ports.firstOrNull { it.name == s.port } ?: return HINT
+                portInfo(graph, n, p, s.side, s.workspace)
+            }
+        }
+    }
+
+    private fun rows(title: String, lines: List<Pair<String, String>>): String = buildString {
+        append("<html><b>").append(esc(title)).append("</b><table cellspacing='0' cellpadding='1'>")
+        for ((k, v) in lines) append("<tr><td valign='top'><font color='gray'>").append(esc(k)).append("</font>&nbsp;&nbsp;</td><td>").append(v).append("</td></tr>")
+        append("</table></html>")
+    }
+
+    private fun nodeInfo(graph: PipelineGraph, n: Node): String {
+        val lines = ArrayList<Pair<String, String>>()
+        if (n is TaskNode) {
+            lines += "ref" to code(n.task.target.display()) + when {
+                n.isUnresolved -> " <font color='gray'>(not found in project)</font>"
+                n.isCustom -> " <font color='gray'>(custom task, not checked)</font>"
+                else -> ""
+            }
+            if (n.isFinally) lines += "section" to "finally"
+            if (n.task.runAfter.isNotEmpty()) lines += "runAfter" to code(n.task.runAfter.joinToString(", "))
+            n.task.whenExprs.forEach { lines += "when" to code(it.display()) }
+            val missing = n.inputs.filter { it.state == PortState.MISSING_REQUIRED }.map { it.name }
+            if (missing.isNotEmpty()) lines += "missing" to "<font color='red'>required param ${esc(missing.joinToString(", "))} not passed</font>"
+            val unknown = n.inputs.filter { it.state == PortState.UNKNOWN }.map { it.name }
+            if (unknown.isNotEmpty()) lines += "unknown" to "<font color='red'>param ${esc(unknown.joinToString(", "))} not declared by the task</font>"
+            if (n.workspaces.isNotEmpty()) lines += "workspaces" to code(n.workspaces.joinToString(", ") { it.name + " ← " + (it.literal ?: "?") })
+            val steps = (n.resolved as? com.laamella.tekton.model.Task)?.steps ?: (n.task.target as? TaskTarget.InlineTask)?.spec?.steps
+            steps?.takeIf { it.isNotEmpty() }?.let { s ->
+                lines += "steps" to code(s.joinToString(", ") { st -> (st.name ?: "?") + (st.ref?.let { " → $it" } ?: "") })
+            }
+            return rows(n.title, lines)
+        }
+        val downstream = graph.edges.filter { it.from.node == n.id }.map { it.to.node }.distinct()
+        val upstream = graph.edges.filter { it.to.node == n.id }.map { it.from.node }.distinct()
+        if (downstream.isNotEmpty()) lines += "used by" to code(downstream.joinToString(", "))
+        if (upstream.isNotEmpty()) lines += "fed by" to code(upstream.joinToString(", "))
+        return rows(n.title, lines)
+    }
+
+    private fun portInfo(graph: PipelineGraph, n: Node, p: Port, side: PortSide, ws: Boolean): String {
+        val lines = ArrayList<Pair<String, String>>()
+        p.type?.let { lines += "type" to it.name.lowercase() }
+        p.expression?.let { lines += (if (ws) "bound to" else "value") to code(it) }
+        val edges = graph.edges
+        val from = edges.filter { it.to.node == n.id && it.to.port == p.name && (it.kind == EdgeKind.WORKSPACE) == ws }
+            .map { it.from.node.pretty() + (it.from.port?.let { pt -> ".$pt" } ?: "") }
+        val to = edges.filter { it.from.node == n.id && it.from.port == p.name }
+            .map { it.to.node.pretty() + (it.to.port?.let { pt -> ".$pt" } ?: " (${it.kind.name.lowercase().replace('_', ' ')})") }
+        if (side == PortSide.IN && from.isNotEmpty()) lines += "comes from" to code(from.joinToString(", "))
+        if (side == PortSide.OUT && to.isNotEmpty()) lines += "goes to" to code(to.joinToString(", "))
+        when (p.state) {
+            PortState.DEFAULTED -> lines += "note" to if (ws) "optional, not bound" else "not passed; the task's default is used"
+            PortState.MISSING_REQUIRED -> lines += "problem" to "<font color='red'>required ${if (ws) "workspace" else "param"}, not passed</font>"
+            PortState.UNKNOWN -> lines += "problem" to "<font color='red'>not declared by ${if (n is TaskNode) "the task" else "the pipeline"}</font>"
+            PortState.UNUSED -> lines += "note" to "never used"
+            PortState.MATRIX -> lines += "note" to "matrix: fans out over the values"
+            PortState.BOUND -> {}
+        }
+        if (p.inferred) lines += "note" to "inferred from references; the task is not resolved"
+        val kind = if (ws) "workspace" else if (side == PortSide.IN) "input" else "output"
+        return rows("${n.title}.${p.name}  ($kind)", lines)
+    }
+
+    private fun String.pretty() = when (this) {
+        PARAMS -> "params"
+        RESULTS -> "results"
+        WORKSPACES -> "workspaces"
+        else -> this
+    }
+
+    fun portTooltip(graph: PipelineGraph?, n: Node, p: PortBox): String? {
+        val g = graph ?: return null
+        return portInfo(g, n, p.port, p.side, p.workspace)
+    }
+
+    fun nodeTooltip(graph: PipelineGraph?, n: Node): String? = graph?.let { nodeInfo(it, n) }
+
+    fun edgeTooltip(r: EdgeRoute): String {
+        val e = r.edges.first()
+        val head = "${e.from.node.pretty()}${e.from.port?.let { ".$it" } ?: ""} → ${e.to.node.pretty()}${e.to.port?.let { ".$it" } ?: ""}"
+        val exprs = r.edges.mapNotNull { it.expression }.distinct()
+        return "<html><b>${esc(e.kind.name.lowercase().replace('_', ' '))}</b> ${esc(head)}" +
+            exprs.joinToString("") { "<br>${code(it)}" } + "</html>"
+    }
+}
