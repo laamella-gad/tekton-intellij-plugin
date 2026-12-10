@@ -317,6 +317,25 @@ For a `taskRef` / `pipelineRef` / StepAction `ref`:
 First match wins. If more than one source matches, the graph node tooltip lists the shadowed
 candidates (no warning).
 
+**Several resources with the same name in the project index** (e.g. Konflux keeps
+`task/<name>/<version>/` copies side by side) are told apart by version:
+
+- The ref's non-standard `version` field (Konflux: `version: "0.4"` or `version: current`) is
+  matched against the resource's `app.kubernetes.io/version` label, or failing that a
+  version-like folder in its path. An exact version picks that copy; `current`/`latest`/absent
+  picks the highest. A version that no copy has leaves the ref **unresolved** ("version X not
+  found in project") instead of guessing.
+- Heuristics, applied before that: resources under a test-fixture folder (`golden`, `testdata`,
+  `fixtures`) only match refs from inside that folder; a ref without a version prefers the copies
+  sharing the most folders with the referencing file (`task/x/0.2/tests/p.yaml` →
+  `task/x/0.2/x.yaml`).
+
+**Pipelines-as-Code:** the `pipelinesascode.tekton.dev/task` and `.../pipeline` annotations
+(including the `-N` suffixed forms) of a PipelineRun name files that PaC fetches and inlines.
+Local paths in them are resolved against the run's folder and its ancestors (they are
+repository-root relative); URLs and Hub names are skipped. Tasks found this way replace by-name
+refs as embedded specs, so propagated params and workspaces apply to them.
+
 Unresolved → `ResolvedTask` absent; graph node drawn with a dashed border and "?" and rules needing
 the target's spec (param/workspace matching) are skipped for that node instead of producing
 noise. While a fetch is in flight the node shows a "resolving…" state and those rules are also
@@ -655,6 +674,8 @@ Rule severities: native inspection profile (no custom UI).
 | Triggers depth | Params only (bindings ↔ template, `$(tt.params.x)`); no interceptor/CEL linting |
 | EventListener view | Header-level graph EventListener → Triggers → bindings/templates → runs → Pipelines, drills into the pipeline graph (§8.4) |
 | Duplicated trigger config | TKN-B012, weak warning; bindings, interceptors, near-identical templates and PipelineRun fields; only within one EventListener; triggers only (no cross-Pipeline duplicate detection for now) |
+| Same-name resources | Decided by version (`taskRef.version` vs `app.kubernetes.io/version` label or folder); unknown version = unresolved, never a guess; fixture folders and same-tree preference as heuristics (§6.2) |
+| Pipelines-as-Code | `pipelinesascode.tekton.dev/task` files are inlined, so propagation applies (§6.2) |
 | CLI | Never; single Gradle module |
 | Distribution / license | JetBrains Marketplace, Apache-2.0 |
 

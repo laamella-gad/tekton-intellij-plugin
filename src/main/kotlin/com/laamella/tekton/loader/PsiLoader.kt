@@ -54,9 +54,10 @@ object PsiLoader {
             val name = meta?.str("name") ?: meta?.str("generateName") ?: "(unnamed)"
             val nameSrc = meta?.let { keySrc(it, "name") ?: keySrc(it, "generateName") } ?: src(top)
             val spec = top.map("spec")
+            val version = meta?.map("labels")?.str("app.kubernetes.io/version")
             return when (kind) {
-                "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc)
-                "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc)
+                "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc).copy(version = version)
+                "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version)
                 "PipelineRun" -> PipelineRun(
                     api, kind, name,
                     pipelineRef = spec?.map("pipelineRef")?.let { ref(it) },
@@ -64,6 +65,8 @@ object PsiLoader {
                     params = paramValues(spec?.seq("params")),
                     workspaces = workspaceBindings(spec?.seq("workspaces")),
                     source = src(top), nameSource = nameSrc,
+                    annotations = meta?.map("annotations")?.keyValues
+                        ?.mapNotNull { kv -> (kv.value as? YAMLScalar)?.let { kv.keyText to it.textValue } }?.toMap() ?: emptyMap(),
                 )
                 else -> OtherResource(api, kind, name, src(top), nameSrc)
             }
@@ -156,7 +159,7 @@ object PsiLoader {
                     src(m),
                 )
             }
-            return Ref.Local(m.str("name") ?: "", m.str("kind"), keySrc(m, "name") ?: src(m))
+            return Ref.Local(m.str("name") ?: "", m.str("kind"), keySrc(m, "name") ?: src(m), m.str("version"))
         }
 
         fun paramSpecs(s: YAMLSequence?): List<ParamSpec> = s.maps().map { m ->

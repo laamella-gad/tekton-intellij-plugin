@@ -53,6 +53,17 @@ class TektonResourceIndex : ScalarIndexExtension<String>() {
             }.filter { it.resource.kind in kinds }
         }
 
+        /** All resources with the given kinds and name, in path order. Read action required. */
+        fun findAll(project: Project, kinds: Collection<String>, name: String): List<TektonResource> {
+            val psi = PsiManager.getInstance(project)
+            return kinds.flatMap { kind ->
+                files(project, kind, name).sortedBy { it.path }.flatMap { vf ->
+                    val f = psi.findFile(vf) as? YAMLFile ?: return@flatMap emptyList()
+                    PsiLoader.load(f).map { it.resource }.filter { it.kind == kind && it.name == name }
+                }
+            }
+        }
+
         /** Finds a resource by kind and name. Read action required. */
         fun find(project: Project, kinds: Collection<String>, name: String): TektonResource? {
             val psi = PsiManager.getInstance(project)

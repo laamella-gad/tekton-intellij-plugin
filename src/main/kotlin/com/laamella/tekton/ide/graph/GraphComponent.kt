@@ -476,7 +476,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         menu.add(JMenuItem("Go to PipelineTask").apply { addActionListener { TektonModel.navigate(project, t.source) } })
         val def = t.resolved
         menu.add(JMenuItem("Go to Task Definition").apply {
-            isEnabled = def != null && t.task.target !is com.laamella.tekton.model.TaskTarget.InlineTask
+            val inline = t.task.target as? com.laamella.tekton.model.TaskTarget.InlineTask
+            // An embedded taskSpec is the PipelineTask itself; a PaC-inlined task lives in its own file.
+            isEnabled = def != null && (inline == null || inline.origin != null)
             addActionListener { TektonModel.navigate(project, def?.nameSource) }
         })
         menu.show(this, e.x, e.y)

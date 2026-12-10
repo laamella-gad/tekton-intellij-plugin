@@ -67,14 +67,17 @@ data class Step(val name: String?, val image: String?, val ref: String?, val sou
 sealed interface Ref {
     val source: SourceRef
 
-    /** `taskRef: {name: x, kind: Task}` */
-    data class Local(val name: String, val kind: String?, override val source: SourceRef) : Ref
+    /**
+     * `taskRef: {name: x, kind: Task}`. [version] is the non-standard `version` field used by
+     * Konflux-style repos; it is matched against the `app.kubernetes.io/version` label.
+     */
+    data class Local(val name: String, val kind: String?, override val source: SourceRef, val version: String? = null) : Ref
 
     /** `taskRef: {resolver: hub, params: [...]}` */
     data class Resolver(val resolver: String, val params: List<ParamValue>, override val source: SourceRef) : Ref
 
     fun display(): String = when (this) {
-        is Local -> name
+        is Local -> name + (version?.let { "@$it" } ?: "")
         is Resolver -> {
             val name = params.firstOrNull { it.name == "name" }?.value?.display()
             val ver = params.firstOrNull { it.name == "version" || it.name == "revision" }?.value?.display()
@@ -85,7 +88,8 @@ sealed interface Ref {
 
 sealed interface TaskTarget {
     data class TaskByRef(val ref: Ref) : TaskTarget
-    data class InlineTask(val spec: Task) : TaskTarget
+    /** An embedded `taskSpec`, or a Task that Pipelines-as-Code inlines ([origin] says from where). */
+    data class InlineTask(val spec: Task, val origin: String? = null) : TaskTarget
     data class PipelineByRef(val ref: Ref) : TaskTarget
     data class InlinePipeline(val spec: Pipeline) : TaskTarget
     data class Custom(val apiVersion: String, val kind: String, val name: String?) : TaskTarget
@@ -93,7 +97,7 @@ sealed interface TaskTarget {
 
     fun display(): String = when (this) {
         is TaskByRef -> ref.display()
-        is InlineTask -> "(inline task)"
+        is InlineTask -> origin ?: "(inline task)"
         is PipelineByRef -> "pipeline: " + ref.display()
         is InlinePipeline -> "(inline pipeline)"
         is Custom -> "custom: $kind" + (name?.let { " $it" } ?: "")
@@ -121,6 +125,9 @@ sealed interface TektonResource {
     val name: String
     val source: SourceRef
     val nameSource: SourceRef
+
+    /** The `app.kubernetes.io/version` label, if any. */
+    val version: String? get() = null
 }
 
 data class Task(
@@ -133,6 +140,7 @@ data class Task(
     val steps: List<Step>,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
+    override val version: String? = null,
 ) : TektonResource
 
 data class Pipeline(
@@ -146,6 +154,7 @@ data class Pipeline(
     val finally: List<PipelineTask>,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
+    override val version: String? = null,
 ) : TektonResource {
     val allTasks: List<PipelineTask> get() = tasks + finally
 }
@@ -160,6 +169,7 @@ data class PipelineRun(
     val workspaces: List<WorkspaceBinding>,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
+    val annotations: Map<String, String> = emptyMap(),
 ) : TektonResource {
     /**
      * The embedded pipeline as Tekton runs it. Params of the run are propagated into an embedded
@@ -199,10 +209,66 @@ fun interface TaskResolver {
         val NONE = TaskResolver { _, _ -> null }
 
         fun of(resources: Collection<TektonResource>) = TaskResolver { ref, wantPipeline ->
-            resources.firstOrNull { r ->
-                r.name == ref.name &&
-                    (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind == null || ref.kind == r.kind)))
+            Versions.pick(resources.filter { r -> r.name == ref.name &&
+                (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind == null || ref.kind == r.kind))) }, ref.version)
+        }
+    }
+}
+
+/**
+ * Chooses between resources that share a name, using the `app.kubernetes.io/version` label (or a
+ * version-like folder name such as `task/x/0.4/`) and the version asked for in the ref.
+ */
+object Versions {
+    private val FOLDER = Regex("""/(\d+(?:\.\d+)*)/""")
+
+    fun of(r: TektonResource): String? = r.version ?: FOLDER.findAll(r.source.file).lastOrNull()?.groupValues?.get(1)
+
+    private val FIXTURE = Regex("/(golden|testdata|test-data|fixtures?)/")
+
+    /**
+     * No version, `current` or `latest`: the highest version (the first candidate when none has a
+     * version). Any other version: the candidate with exactly that version, or null when absent.
+     *
+     * When [from] (the referencing file) is given, two heuristics apply first: resources under a
+     * test-fixture folder (`golden`, `testdata`, `fixtures`) only match refs from inside that same
+     * folder, and a ref without a version prefers the copies sharing the most folders with [from],
+     * so `task/x/0.2/tests/p.yaml` gets `task/x/0.2/x.yaml`.
+     */
+    fun pick(all: List<TektonResource>, wanted: String?, from: String? = null): TektonResource? {
+        var candidates = all
+        if (from != null) {
+            candidates = candidates.filter { r ->
+                val m = FIXTURE.find(r.source.file) ?: return@filter true
+                from.startsWith(r.source.file.substring(0, m.range.last + 1))
+            }
+            if (wanted == null && candidates.size > 1) {
+                val shared = candidates.associateWith { sharedFolders(it.source.file, from) }
+                val best = shared.values.max()
+                candidates = candidates.filter { shared[it] == best }
             }
         }
+        if (candidates.isEmpty()) return null
+        if (wanted == null || wanted == "current" || wanted == "latest") {
+            if (candidates.size == 1) return candidates[0]
+            return candidates.withIndex().maxWithOrNull(compareBy<IndexedValue<TektonResource>, String?>(::compare) { of(it.value) }
+                .thenByDescending { it.index })?.value
+        }
+        return candidates.firstOrNull { of(it) == wanted }
+    }
+
+    private fun sharedFolders(a: String, b: String): Int =
+        a.split('/').dropLast(1).zip(b.split('/').dropLast(1)).takeWhile { (x, y) -> x == y }.count()
+
+    /** Numeric, part-by-part comparison; null sorts lowest. */
+    fun compare(a: String?, b: String?): Int {
+        if (a == null || b == null) return if (a == b) 0 else if (a == null) -1 else 1
+        val pa = a.split('.', '-').map { it.toIntOrNull() ?: -1 }
+        val pb = b.split('.', '-').map { it.toIntOrNull() ?: -1 }
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val c = (pa.getOrElse(i) { 0 }).compareTo(pb.getOrElse(i) { 0 })
+            if (c != 0) return c
+        }
+        return 0
     }
 }

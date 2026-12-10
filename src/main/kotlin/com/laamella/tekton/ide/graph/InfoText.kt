@@ -39,7 +39,10 @@ object InfoText {
         val lines = ArrayList<Pair<String, String>>()
         if (n is TaskNode) {
             lines += "ref" to code(n.task.target.display()) + when {
-                n.isUnresolved -> " <font color='gray'>(not found in project)</font>"
+                n.isUnresolved -> (((n.task.target as? TaskTarget.TaskByRef)?.ref as? com.laamella.tekton.model.Ref.Local)?.version
+                    ?.takeIf { it != "current" && it != "latest" }
+                    ?.let { " <font color='gray'>(version ${esc(it)} not found in project)</font>" }
+                    ?: " <font color='gray'>(not found in project)</font>")
                 n.isCustom -> " <font color='gray'>(custom task, not checked)</font>"
                 else -> ""
             }

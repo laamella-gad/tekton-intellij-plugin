@@ -226,7 +226,8 @@ object GraphBuilder {
                     val shown = b?.workspace?.let { if (b in propagatedWs) "$it (propagated)" else it }
                     Port(d.name, null, state, shown, shown, b?.source ?: d.source)
                 } + pt.workspaces.filter { b -> declWs.none { it.name == b.name } }
-                    .map { Port(it.name, null, PortState.UNKNOWN, it.workspace, it.workspace, it.source) }
+                    // Embedded specs accept undeclared workspace bindings (propagated workspaces).
+                    .map { Port(it.name, null, if (embeddedTask) PortState.BOUND else PortState.UNKNOWN, it.workspace, it.workspace, it.source) }
             } else {
                 pt.workspaces.map { Port(it.name, null, PortState.BOUND, it.workspace, it.workspace, it.source) }
             }
