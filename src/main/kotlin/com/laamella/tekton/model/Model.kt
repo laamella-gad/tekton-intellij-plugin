@@ -71,6 +71,8 @@ data class PipelineResult(val name: String, val value: Value, val source: Source
 data class WorkspaceDecl(
     val name: String, val optional: Boolean, val readOnly: Boolean, val source: SourceRef,
     val nameSource: SourceRef = source,
+    /** Not written in YAML: propagated from a PipelineRun into its embedded spec. */
+    val implicit: Boolean = false,
 )
 
 /** `workspaces:` entry of a PipelineTask or PipelineRun: task workspace [name] ← pipeline [workspace]. */
@@ -231,7 +233,13 @@ data class PipelineRun(
                 }
                 ParamSpec(p.name, type, p.value, "propagated from the PipelineRun", p.source, p.nameSource, implicit = true)
             }
-            return if (propagated.isEmpty()) spec else spec.copy(params = spec.params + propagated)
+            // Workspaces bound by the run propagate the same way ("propagated workspaces").
+            val declaredWs = spec.workspaces.map { it.name }.toSet()
+            val propagatedWs = workspaces.filter { it.name !in declaredWs }.map {
+                WorkspaceDecl(it.name, optional = false, readOnly = false, source = it.source, nameSource = it.nameSource, implicit = true)
+            }
+            if (propagated.isEmpty() && propagatedWs.isEmpty()) return spec
+            return spec.copy(params = spec.params + propagated, workspaces = spec.workspaces + propagatedWs)
         }
 }
 

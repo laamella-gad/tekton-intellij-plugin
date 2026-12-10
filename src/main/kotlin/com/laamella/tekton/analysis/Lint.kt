@@ -44,6 +44,9 @@ object Lint {
         return out.distinct()
     }
 
+    /** Kinds that have a `tekton.dev/v1` version; StepAction, CustomRun etc. are still v1beta1. */
+    val V1_KINDS = setOf("Task", "Pipeline", "TaskRun", "PipelineRun")
+
     private val LABEL = Regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
     private val SUBDOMAIN = Regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$")
 
@@ -76,7 +79,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     }
 
     fun resource(r: TektonResource) {
-        if (r.apiVersion == "tekton.dev/v1beta1")
+        if (r.apiVersion == "tekton.dev/v1beta1" && r.kind in Lint.V1_KINDS)
             add("TKN-S019", Severity.WARNING, "tekton.dev/v1beta1 is deprecated; use tekton.dev/v1", r.nameSource)
         if (r.kind == "ClusterTask")
             add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", r.nameSource)
@@ -245,13 +248,15 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             }
         }
 
+        private val MATRIX_INCLUDE_NAME = Regex("""matrix\.include\.\d+\.name""")
+
         fun inlineTexts(pt: PipelineTask) = (pt.target as? TaskTarget.InlineTask)?.spec?.texts ?: emptyList()
 
         fun check() {
             dups(p.allTasks.map { it.name to it.nameSource }, "task")
             dups(p.params.filter { !it.implicit }.map { it.name to it.nameSource }, "param")
             p.params.filter { !it.implicit }.forEach(::objectDefault)
-            dups(p.workspaces.map { it.name to it.nameSource }, "workspace")
+            dups(p.workspaces.filter { !it.implicit }.map { it.name to it.nameSource }, "workspace")
             p.allTasks.forEach(::task)
             results()
             cycles()
@@ -274,8 +279,11 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 val wantPipeline = pt.target is TaskTarget.PipelineByRef
                 val what = if (wantPipeline) "Pipeline" else "Task"
                 val other = ref.version?.let { ctx.resolver.resolve(ref.copy(version = null), wantPipeline) }
-                add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR,
+                // ClusterTasks live in the cluster, never in a repository.
+                val cluster = ref.kind == "ClusterTask"
+                add("TKN-S001", if (ctx.lenient || cluster) Severity.WARNING else Severity.ERROR,
                     if (other != null) "$what '${ref.name}' version ${ref.version} not found in the project"
+                    else if (cluster) "ClusterTask '${ref.name}' is not in the project; it must exist in the cluster"
                     else "$what '${ref.name}' not found in the project", ref.source)
             }
             runAfter(pt, isFinally)
@@ -287,8 +295,20 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 if (b.workspace != null && b.workspace !in ws)
                     add("TKN-S006", Severity.ERROR, "No pipeline workspace '${b.workspace}'", b.source)
             }
+            // Matrix and task params may be used in the displayName and in matrix.include names.
+            val matrixNames = ((pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList()) + pt.params).map { it.name }.toSet()
+            val targetWs = (target as? Task)?.workspaces?.map { it.name }?.toSet()
             for (text in pt.texts) {
-                for (r in VarRefs.find(text.text)) pipelineRef(r, text.source, pt, inResults = false)
+                val inDisplay = text.path == "displayName" || MATRIX_INCLUDE_NAME.matches(text.path)
+                for (r in VarRefs.find(text.text)) when {
+                    r is VarRef.Param && inDisplay && r.name in matrixNames -> {}
+                    // `$(workspaces.w.path)` in a pipeline task is passed on as is and substituted by
+                    // the Task, so it names the Task's workspace (unknown when the Task is unresolved).
+                    r is VarRef.Workspace && r.attr != "bound" && text.path.startsWith("params.") ->
+                        if (targetWs != null && r.name !in targetWs && r.name !in ws)
+                            add("TKN-S020", Severity.ERROR, "Workspace '${r.name}' is declared neither by the task nor the pipeline", text.source, r.text)
+                    else -> pipelineRef(r, text.source, pt, inResults = false)
+                }
                 nearMisses(text, params)
             }
             (pt.target as? TaskTarget.InlineTask)?.spec?.let { spec ->
@@ -405,7 +425,9 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             for (res in p.results) {
                 val strings = res.value.strings()
                 val refs = strings.flatMap { s -> VarRefs.find(s.text).map { s to it } }
-                if (refs.none { it.second is VarRef.TaskResult })
+                if (strings.all { it.text.isBlank() })
+                    add("TKN-S013", Severity.ERROR, "Pipeline result '${res.name}' has no value", res.source)
+                else if (refs.none { it.second is VarRef.TaskResult })
                     add("TKN-S013", Severity.ERROR, "Pipeline result '${res.name}' must reference a task result", res.source)
                 for ((s, r) in refs) pipelineRef(r, s.source, null, inResults = true, resultRule = "TKN-S013")
             }
@@ -450,7 +472,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             val usedWs = refs.filterIsInstance<VarRef.Workspace>().map { it.name }.toSet() +
                 p.allTasks.flatMap { pt -> pt.workspaces.mapNotNull { it.workspace } } +
                 p.allTasks.mapNotNull { (it.target as? TaskTarget.InlineTask)?.spec }.flatMap { s -> s.workspaces.map { it.name } }
-            p.workspaces.filter { it.name !in usedWs }.forEach {
+            p.workspaces.filter { !it.implicit && it.name !in usedWs }.forEach {
                 add("TKN-S014", Severity.WEAK, "Pipeline workspace '${it.name}' is never used", it.nameSource)
             }
         }

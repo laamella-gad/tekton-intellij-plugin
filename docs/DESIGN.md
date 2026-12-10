@@ -650,7 +650,11 @@ Rule severities: native inspection profile (no custom UI).
 - `plugin`: `BasePlatformTestCase` highlighting tests (`<warning descr=...>` markup), tests that
   no inspection exposes a fix, kustomize tests with a pinned `kustomize` version in CI (skip if
   absent), source-mapping tests for prefix/suffix, patches and nested overlays.
-- Corpus test: run all rules over `tektoncd/catalog` to catch false positives.
+- Corpus test (`StressTest`, run with `TEKTON_STRESS_DIR=<dir> ./gradlew test --rerun --tests '*StressTest*'`;
+  report in `build/stress/`): loads, lints, lays out and paints every file. Corpora:
+  `tektoncd/pipeline` `examples/` (all valid by definition, so any non-weak finding outside
+  `no-ci/` is a false positive) and `tektoncd/catalog` (old, mostly v1beta1; its remaining
+  errors were checked by hand and are real bugs in samples, or refs without a version).
 - v1beta1 ↔ v1 fixtures for the same pipeline must yield the same findings (except TKN-S019).
 - CI: Plugin Verifier against 2025.1 and latest release/EAP.
 

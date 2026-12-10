@@ -311,6 +311,112 @@ class LintTest : BasePlatformTestCase() {
         )
     }
 
+    /** Valid constructs from tektoncd/pipeline's examples that were reported before. */
+    fun testUpstreamExamplesAreClean() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1beta1
+            kind: StepAction
+            metadata:
+              name: step-action
+            spec:
+              image: alpine
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: platform-browsers
+            spec:
+              params:
+                - name: platform
+                - name: browser
+              workspaces:
+                - name: source
+              steps:
+                - image: alpine
+                  script: echo "$(params.platform) $(params.browser)" $(workspaces.source.path)
+            ---
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              generateName: recipe-time-
+            spec:
+              workspaces:
+                - name: shared-data
+                  emptyDir: {}
+                - name: src
+                  emptyDir: {}
+              pipelineSpec:
+                workspaces:
+                  - name: src
+                tasks:
+                  - name: fetch
+                    workspaces:
+                      - name: shared-data
+                    taskSpec:
+                      steps:
+                        - image: ubuntu
+                          script: cat $(workspaces.shared-data.path)/recipe.txt
+                  - name: matrixed
+                    displayName: "Platform: $(params.platform) with Browser: $(params.browser)"
+                    matrix:
+                      params:
+                        - name: platform
+                          value: [linux]
+                      include:
+                        - name: "Browser: $(params.browser)"
+                          params:
+                            - name: browser
+                              value: chrome
+                    params:
+                      - name: browser
+                        value: firefox
+                    workspaces:
+                      - name: source
+                        workspace: src
+                    taskRef:
+                      name: platform-browsers
+                  - name: with-path
+                    taskRef:
+                      name: platform-browsers
+                    params:
+                      - name: platform
+                        value: $(workspaces.source.path)/x
+                      - name: browser
+                        value: $(workspaces.nope.path)/x
+                    workspaces:
+                      - name: source
+                        workspace: src
+        """)
+        assertEquals(
+            listOf("TKN-S020 Workspace 'nope' is declared neither by the task nor the pipeline"),
+            fs.filter { it.severity != Severity.WEAK }.map { "${it.ruleId} ${it.message}" },
+        )
+        val shell = VarRefs_nearMisses("""echo x > "$(results.digest-${'$'}{i}.path)"""")
+        assertEquals(1, shell.size)
+        assertTrue(shell[0], shell[0].startsWith("Tekton does not expand shell variables"))
+    }
+
+    fun testClusterTaskRefAndResultWithoutValue() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              results:
+                - name: commit
+              tasks:
+                - name: clone
+                  taskRef:
+                    name: git-clone
+                    kind: ClusterTask
+        """)
+        assertTrue(fs.any { it.ruleId == "TKN-S001" && it.severity == Severity.WARNING && it.message.startsWith("ClusterTask 'git-clone' is not in the project") })
+        assertEquals(listOf("Pipeline result 'commit' has no value"), fs.of("TKN-S013"))
+    }
+
+    private fun VarRefs_nearMisses(s: String) = com.laamella.tekton.model.VarRefs.nearMisses(s, isScript = true).map { it.message }
+
     fun testNearMissesInScriptsAndParams() {
         val fs = lint("""
             apiVersion: tekton.dev/v1

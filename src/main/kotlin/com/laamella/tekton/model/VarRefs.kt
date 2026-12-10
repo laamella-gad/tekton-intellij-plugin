@@ -97,6 +97,7 @@ object VarRefs {
         Regex("""(?<![${'$'}{])\{$ROOTS\.[^{}\s]*}(?!})""") to { m -> "Tekton does not substitute `${m.value}`; write `\$(${m.value.drop(1).dropLast(1)})`" },
         Regex("""\$$ROOTS\.$PATH*[A-Za-z0-9_\]*]""") to { m -> "Tekton does not substitute `${m.value}`; write `\$(${m.value.drop(1)})`" },
         Regex("""\$\(\s+$ROOTS\.[^)]*\)|\$\($ROOTS\.[^)\s]*\s+\)""") to { _ -> "Spaces inside `\$( )` stop Tekton from substituting this reference" },
+        Regex("""\$\($ROOTS\.$PATH*\$\{?\w+}?$PATH*\)""") to { _ -> "Tekton does not expand shell variables inside `\$(...)`, so it leaves this reference as is (and the shell runs it as a command)" },
         Regex("""\$\($ROOTS\.$PATH+(?![A-Za-z0-9_.\-\[\]*'")])""") to { _ -> "Unclosed reference: Tekton needs the closing `)`" },
         Regex("""\$\(([A-Za-z]+)\.[^)\s]*\)""") to { m ->
             val root = m.groupValues[1]
