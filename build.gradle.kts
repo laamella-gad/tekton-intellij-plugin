@@ -26,6 +26,8 @@ dependencies {
     intellijPlatform {
         intellijIdeaCommunity("2025.1")
         bundledPlugin("org.jetbrains.plugins.yaml")
+        // YAML depends on the JSON plugin since 2024.3; without it YAML is disabled in tests.
+        bundledPlugin("com.intellij.modules.json")
         testFramework(TestFrameworkType.Platform)
     }
 }

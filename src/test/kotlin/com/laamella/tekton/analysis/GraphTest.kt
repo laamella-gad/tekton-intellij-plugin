@@ -1,0 +1,135 @@
+package com.laamella.tekton.analysis
+
+import com.intellij.ide.structureView.StructureViewTreeElement
+import com.intellij.ide.structureView.TreeBasedStructureViewBuilder
+import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.laamella.tekton.ide.TektonModel
+import com.laamella.tekton.ide.structure.TektonStructureViewProvider
+import com.laamella.tekton.loader.PsiLoader
+import com.laamella.tekton.loader.TektonResourceIndex
+import com.laamella.tekton.model.*
+import org.jetbrains.yaml.psi.YAMLFile
+
+class GraphTest : BasePlatformTestCase() {
+    override fun getTestDataPath() = "src/test/testData"
+
+    private fun load(): Pair<YAMLFile, List<TektonResource>> {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        return f to PsiLoader.load(f).map { it.resource }
+    }
+
+    private fun graph(): PipelineGraph {
+        val (f, rs) = load()
+        val p = rs.filterIsInstance<Pipeline>().single()
+        return TektonModel.graph(project, p, f)
+    }
+
+    fun testLoaderReadsAllResources() {
+        val (_, rs) = load()
+        assertEquals(listOf("Task", "Task", "Pipeline", "PipelineRun"), rs.map { it.kind })
+        val p = rs.filterIsInstance<Pipeline>().single()
+        assertEquals(listOf("fetch", "build", "deploy", "scan"), p.tasks.map { it.name })
+        assertEquals(listOf("notify"), p.finally.map { it.name })
+        assertEquals(ParamType.ARRAY, rs.filterIsInstance<Task>().first { it.name == "build" }.params[1].type)
+        val run = rs.filterIsInstance<PipelineRun>().single()
+        assertEquals("build-and-deploy-", run.name)
+    }
+
+    fun testPortStates() {
+        val g = graph()
+        val fetch = g.node("fetch") as TaskNode
+        assertEquals(PortState.BOUND, fetch.inputs.first { it.name == "url" }.state)
+        assertEquals(PortState.DEFAULTED, fetch.inputs.first { it.name == "revision" }.state)
+        assertEquals(PortState.UNKNOWN, fetch.inputs.first { it.name == "bogus" }.state)
+        val scan = g.node("scan") as TaskNode
+        assertEquals(PortState.MISSING_REQUIRED, scan.inputs.first { it.name == "commit" }.state)
+        val params = g.node(PARAMS) as PipelineParamsNode
+        assertEquals(PortState.UNUSED, params.outputs.first { it.name == "unused" }.state)
+    }
+
+    fun testEdgesAndUnresolvedTasks() {
+        val g = graph()
+        fun has(from: String, fp: String?, to: String, tp: String?, kind: EdgeKind) =
+            g.edges.any { it.from == PortRef(from, fp) && it.to == PortRef(to, tp) && it.kind == kind }
+        assertTrue(has(PARAMS, "repo-url", "fetch", "url", EdgeKind.PIPELINE_PARAM))
+        assertTrue(has("fetch", "commit", "build", "commit", EdgeKind.DATA))
+        assertTrue(has("build", "digest", RESULTS, "image", EdgeKind.PIPELINE_RESULT))
+        assertTrue(g.edges.any { it.from.node == "build" && it.to.node == "deploy" && it.kind == EdgeKind.RUN_AFTER })
+        assertTrue(g.edges.any { it.from.node == PARAMS && it.to.node == "deploy" && it.kind == EdgeKind.WHEN })
+        assertTrue(has(WORKSPACES, "shared", "fetch", "output", EdgeKind.WORKSPACE))
+
+        val deploy = g.node("deploy") as TaskNode
+        assertTrue(deploy.isUnresolved)
+        // A reference to a task that does not exist must not create a node.
+        assertNull(g.node("missing-task"))
+    }
+
+    fun testStagesPutFinallyLast() {
+        val stages = graph().stages()
+        assertEquals(listOf("fetch", "scan"), stages[0].map { it.id }.sorted())
+        assertEquals(listOf("build"), stages[1].map { it.id })
+        assertEquals(listOf("deploy"), stages[2].map { it.id })
+        assertEquals(listOf("notify"), stages.last().map { it.id })
+    }
+
+    fun testLayoutNoOverlapsAndLeftToRight() {
+        val g = graph()
+        val measure = TextMeasure { s, _ -> s.length * 7 }
+        for (opts in listOf(ViewOptions(), ViewOptions(true, true, true, true, false), ViewOptions(collapse = true))) {
+            val l = GraphLayouter.layout(g, opts, measure)
+            val boxes = l.nodes
+            for (a in boxes) for (b in boxes) if (a !== b) {
+                val overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+                assertFalse("${a.node.id} overlaps ${b.node.id} with $opts", overlap)
+            }
+            fun x(id: String) = boxes.first { it.node.id == id }.x
+            assertTrue(x("fetch") < x("build"))
+            assertTrue(x("build") < x("deploy"))
+            assertTrue(x("deploy") < x("notify"))
+            assertTrue(l.width >= boxes.maxOf { it.x + it.w })
+            assertTrue(l.edges.all { it.points.size >= 2 })
+        }
+    }
+
+    fun testOptionalNodesFollowToggles() {
+        val g = graph()
+        val measure = TextMeasure { s, _ -> s.length * 7 }
+        val ids = GraphLayouter.layout(g, ViewOptions(pipelineParams = false, pipelineResults = false, workspaces = false), measure).nodes.map { it.node.id }
+        assertFalse(PARAMS in ids || RESULTS in ids || WORKSPACES in ids)
+        val all = GraphLayouter.layout(g, ViewOptions(true, true, true, true, false), measure).nodes.map { it.node.id }
+        assertTrue(PARAMS in all && RESULTS in all && WORKSPACES in all)
+    }
+
+    fun testIndexFindsResources() {
+        load()
+        val tasks = TektonResourceIndex.find(project, listOf("Task"), "build")
+        assertEquals("build", tasks?.name)
+        val all = TektonResourceIndex.all(project, setOf("Pipeline", "PipelineRun")).map { it.resource.name }.sorted()
+        assertEquals(listOf("build-and-deploy", "build-and-deploy-"), all)
+        assertTrue(GlobalSearchScope.allScope(project).contains(myFixture.file.virtualFile))
+    }
+
+    fun testStructureView() {
+        val (f, _) = load()
+        val builder = TektonStructureViewProvider().getStructureViewBuilder(f.fileType, f.virtualFile, project)
+            as TreeBasedStructureViewBuilder
+        val model = builder.createStructureViewModel(null)
+        try {
+            val resources = model.root.children.map { (it as StructureViewTreeElement).presentation.presentableText }
+            assertEquals(listOf("git-clone", "build", "build-and-deploy", "build-and-deploy-"), resources)
+            val pipeline = model.root.children[2]
+            val groups = pipeline.children.map { it.presentation.presentableText }
+            assertEquals(listOf("Params", "Workspaces", "Results", "Tasks", "Finally"), groups)
+            val tasks = pipeline.children[3].children.map { it.presentation.presentableText to it.presentation.locationString }
+            assertEquals("fetch" to "→ git-clone", tasks[0])
+        } finally {
+            model.dispose()
+        }
+    }
+
+    fun testStructureViewIgnoresPlainYaml() {
+        val f = myFixture.configureByText("plain.yaml", "foo: bar\n")
+        assertNull(TektonStructureViewProvider().getStructureViewBuilder(f.fileType, f.virtualFile, project))
+    }
+}

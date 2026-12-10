@@ -1,0 +1,101 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: git-clone
+spec:
+  params:
+    - name: url
+    - name: revision
+      default: main
+  results:
+    - name: commit
+  workspaces:
+    - name: output
+  steps:
+    - name: clone
+      image: alpine/git
+      script: git clone $(params.url)
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build
+spec:
+  params:
+    - name: commit
+    - name: flags
+      type: array
+      default: []
+  results:
+    - name: digest
+  steps:
+    - name: build
+      image: golang
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-and-deploy
+spec:
+  params:
+    - name: repo-url
+    - name: env
+      default: dev
+    - name: unused
+  workspaces:
+    - name: shared
+  results:
+    - name: image
+      value: $(tasks.build.results.digest)
+  tasks:
+    - name: fetch
+      taskRef:
+        name: git-clone
+      params:
+        - name: url
+          value: $(params.repo-url)
+        - name: bogus
+          value: x
+      workspaces:
+        - name: output
+          workspace: shared
+    - name: build
+      taskRef:
+        name: build
+      params:
+        - name: commit
+          value: $(tasks.fetch.results.commit)
+    - name: deploy
+      runAfter: [build]
+      when:
+        - input: $(params.env)
+          operator: in
+          values: [prod]
+      taskRef:
+        name: deployer
+      params:
+        - name: image
+          value: $(tasks.build.results.digest)
+        - name: tag
+          value: $(tasks.missing-task.results.whatever)
+    - name: scan
+      taskRef:
+        name: build
+  finally:
+    - name: notify
+      taskRef:
+        name: notifier
+      params:
+        - name: status
+          value: $(tasks.deploy.status)
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: build-and-deploy-
+spec:
+  pipelineRef:
+    name: build-and-deploy
+  params:
+    - name: repo-url
+      value: https://example.org/repo.git
