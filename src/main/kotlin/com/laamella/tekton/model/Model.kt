@@ -13,6 +13,14 @@ data class SourceRef(val file: String, val startOffset: Int, val endOffset: Int)
 
 enum class ParamType { STRING, ARRAY, OBJECT }
 
+/**
+ * A scalar somewhere in a spec, with its YAML [path] (e.g. `steps.0.script`), so rules can scan
+ * every place a `$(...)` reference may appear.
+ */
+data class Text(val text: String, val path: String, val source: SourceRef) {
+    val key: String get() = path.substringAfterLast('.')
+}
+
 /** A param value or default as written: a scalar, a list of scalars, or a map of scalars. */
 sealed interface Value {
     val source: SourceRef
@@ -42,18 +50,32 @@ data class ParamSpec(
     val default: Value?,
     val description: String?,
     val source: SourceRef,
+    val nameSource: SourceRef = source,
+    /** Not written in YAML: propagated from a PipelineRun into its embedded spec. */
+    val implicit: Boolean = false,
 )
 
-data class ParamValue(val name: String, val value: Value, val source: SourceRef)
+data class ParamValue(val name: String, val value: Value, val source: SourceRef, val nameSource: SourceRef = source)
 
-data class ResultDecl(val name: String, val type: ParamType, val description: String?, val source: SourceRef)
+data class ResultDecl(
+    val name: String, val type: ParamType, val description: String?, val source: SourceRef,
+    val nameSource: SourceRef = source,
+    /** The result has a `value:` (e.g. from step results), so the task need not write it. */
+    val hasValue: Boolean = false,
+)
 
 data class PipelineResult(val name: String, val value: Value, val source: SourceRef)
 
-data class WorkspaceDecl(val name: String, val optional: Boolean, val readOnly: Boolean, val source: SourceRef)
+data class WorkspaceDecl(
+    val name: String, val optional: Boolean, val readOnly: Boolean, val source: SourceRef,
+    val nameSource: SourceRef = source,
+)
 
 /** `workspaces:` entry of a PipelineTask or PipelineRun: task workspace [name] ← pipeline [workspace]. */
-data class WorkspaceBinding(val name: String, val workspace: String?, val subPath: String?, val source: SourceRef)
+data class WorkspaceBinding(
+    val name: String, val workspace: String?, val subPath: String?, val source: SourceRef,
+    val nameSource: SourceRef = source,
+)
 
 data class WhenExpr(val input: String, val operator: String, val values: List<String>, val cel: String?, val source: SourceRef) {
     fun display(): String = cel ?: "$input $operator ${values.joinToString(", ", "[", "]")}"
@@ -105,7 +127,8 @@ sealed interface TaskTarget {
     }
 }
 
-data class Matrix(val params: List<ParamValue>, val source: SourceRef)
+/** [include] holds the params of all `matrix.include` entries. */
+data class Matrix(val params: List<ParamValue>, val source: SourceRef, val include: List<ParamValue> = emptyList())
 
 data class PipelineTask(
     val name: String,
@@ -117,6 +140,13 @@ data class PipelineTask(
     val matrix: Matrix?,
     val source: SourceRef,
     val nameSource: SourceRef = source,
+    /** Every scalar of the PipelineTask outside an embedded `taskSpec`/`pipelineSpec` (pipeline scope). */
+    val texts: List<Text> = emptyList(),
+    /** Which of `taskRef`, `taskSpec`, `pipelineRef`, `pipelineSpec` are present (TKN-S012). */
+    val targetKeys: List<String> = emptyList(),
+    /** One source per [runAfter] entry. */
+    val runAfterSources: List<SourceRef> = emptyList(),
+    val pipelineResources: List<SourceRef> = emptyList(),
 )
 
 sealed interface TektonResource {
@@ -128,6 +158,9 @@ sealed interface TektonResource {
 
     /** The `app.kubernetes.io/version` label, if any. */
     val version: String? get() = null
+
+    /** `resources:` keys (PipelineResources), removed in v1. */
+    val pipelineResources: List<SourceRef> get() = emptyList()
 }
 
 data class Task(
@@ -141,6 +174,9 @@ data class Task(
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
     override val version: String? = null,
+    /** Every scalar of the spec except declarations' names and descriptions. */
+    val texts: List<Text> = emptyList(),
+    override val pipelineResources: List<SourceRef> = emptyList(),
 ) : TektonResource
 
 data class Pipeline(
@@ -155,6 +191,8 @@ data class Pipeline(
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
     override val version: String? = null,
+    override val pipelineResources: List<SourceRef> = emptyList(),
+    val annotations: Map<String, String> = emptyMap(),
 ) : TektonResource {
     val allTasks: List<PipelineTask> get() = tasks + finally
 }
@@ -170,6 +208,9 @@ data class PipelineRun(
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
     val annotations: Map<String, String> = emptyMap(),
+    /** `spec.timeouts`: `pipeline`, `tasks`, `finally`. */
+    val timeouts: Map<String, Text> = emptyMap(),
+    override val pipelineResources: List<SourceRef> = emptyList(),
 ) : TektonResource {
     /**
      * The embedded pipeline as Tekton runs it. Params of the run are propagated into an embedded
@@ -186,7 +227,7 @@ data class PipelineRun(
                     is Value.Arr -> ParamType.ARRAY
                     is Value.Obj -> ParamType.OBJECT
                 }
-                ParamSpec(p.name, type, p.value, "propagated from the PipelineRun", p.source)
+                ParamSpec(p.name, type, p.value, "propagated from the PipelineRun", p.source, p.nameSource, implicit = true)
             }
             return if (propagated.isEmpty()) spec else spec.copy(params = spec.params + propagated)
         }
@@ -199,6 +240,7 @@ data class OtherResource(
     override val name: String,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
+    override val pipelineResources: List<SourceRef> = emptyList(),
 ) : TektonResource
 
 /** Looks up Tasks/Pipelines by local name. Implemented by the IDE layer over the project index. */
@@ -210,7 +252,7 @@ fun interface TaskResolver {
 
         fun of(resources: Collection<TektonResource>) = TaskResolver { ref, wantPipeline ->
             Versions.pick(resources.filter { r -> r.name == ref.name &&
-                (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind == null || ref.kind == r.kind))) }, ref.version)
+                (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind ?: "Task") == r.kind)) }, ref.version)
         }
     }
 }

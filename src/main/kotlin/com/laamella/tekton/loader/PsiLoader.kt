@@ -57,7 +57,8 @@ object PsiLoader {
             val version = meta?.map("labels")?.str("app.kubernetes.io/version")
             return when (kind) {
                 "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc).copy(version = version)
-                "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version)
+                "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version, annotations = annotations(meta))
+                "PipelineResource" -> OtherResource(api, kind, name, src(top), nameSrc, pipelineResources = listOf(src(top)))
                 "PipelineRun" -> PipelineRun(
                     api, kind, name,
                     pipelineRef = spec?.map("pipelineRef")?.let { ref(it) },
@@ -65,27 +66,57 @@ object PsiLoader {
                     params = paramValues(spec?.seq("params")),
                     workspaces = workspaceBindings(spec?.seq("workspaces")),
                     source = src(top), nameSource = nameSrc,
-                    annotations = meta?.map("annotations")?.keyValues
-                        ?.mapNotNull { kv -> (kv.value as? YAMLScalar)?.let { kv.keyText to it.textValue } }?.toMap() ?: emptyMap(),
+                    annotations = annotations(meta),
+                    timeouts = spec?.map("timeouts")?.keyValues
+                        ?.mapNotNull { kv -> (kv.value as? YAMLScalar)?.let { kv.keyText to Text(it.textValue, "timeouts." + kv.keyText, src(it)) } }
+                        ?.toMap() ?: emptyMap(),
+                    pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
                 )
                 else -> OtherResource(api, kind, name, src(top), nameSrc)
             }
         }
 
+        fun annotations(meta: YAMLMapping?): Map<String, String> = meta?.map("annotations")?.keyValues
+            ?.mapNotNull { kv -> (kv.value as? YAMLScalar)?.let { kv.keyText to it.textValue } }?.toMap() ?: emptyMap()
+
         fun task(api: String, kind: String, name: String, spec: YAMLMapping?, source: SourceRef, nameSrc: SourceRef) = Task(
             api, kind, name,
             params = paramSpecs(spec?.seq("params")),
             results = spec?.seq("results").maps().map { m ->
-                ResultDecl(m.str("name") ?: "", paramType(m.str("type")), m.str("description"), src(m))
+                ResultDecl(m.str("name") ?: "", paramType(m.str("type")), m.str("description"), src(m),
+                keySrc(m, "name") ?: src(m), m.getKeyValueByKey("value") != null)
             },
             workspaces = workspaceDecls(spec?.seq("workspaces")),
             steps = spec?.seq("steps").maps().map { m ->
                 Step(m.str("name"), m.str("image"), m.map("ref")?.str("name"), src(m))
             },
             source = source, nameSource = nameSrc,
+            texts = spec?.let { texts(it, "", emptySet()) } ?: emptyList(),
+            pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
         )
 
-        fun pipeline(api: String, kind: String, name: String, spec: YAMLMapping?, source: SourceRef, nameSrc: SourceRef) = Pipeline(
+        /**
+         * All scalars below [v] with their paths, skipping descriptions, declaration names and the
+         * keys in [skip] (relative to [v]).
+         */
+        fun texts(v: YAMLValue, path: String, skip: Set<String>): List<Text> {
+            val out = ArrayList<Text>()
+            fun walk(v: YAMLValue?, path: String) {
+                when (v) {
+                    is YAMLScalar -> out += Text(v.textValue, path, src(v))
+                    is YAMLSequence -> v.items.forEachIndexed { i, it -> walk(it.value, "$path.$i") }
+                    is YAMLMapping -> v.keyValues.forEach { kv ->
+                        val p = if (path.isEmpty()) kv.keyText else "${path}.${kv.keyText}"
+                        if (kv.keyText != "description" && p !in skip) walk(kv.value, p)
+                    }
+                    else -> {}
+                }
+            }
+            walk(v, path)
+            return out
+        }
+
+        fun pipeline(api: String, kind: String, name: String, spec: YAMLMapping?, source: SourceRef, nameSrc: SourceRef): Pipeline = Pipeline(
             api, kind, name,
             params = paramSpecs(spec?.seq("params")),
             workspaces = workspaceDecls(spec?.seq("workspaces")),
@@ -96,6 +127,7 @@ object PsiLoader {
             tasks = spec?.seq("tasks").maps().map { pipelineTask(api, it) },
             finally = spec?.seq("finally").maps().map { pipelineTask(api, it) },
             source = source, nameSource = nameSrc,
+            pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
         )
 
         fun pipelineTask(api: String, m: YAMLMapping): PipelineTask {
@@ -105,7 +137,9 @@ object PsiLoader {
                 taskRef != null -> {
                     val refApi = taskRef.str("apiVersion")
                     val refKind = taskRef.str("kind")
-                    if (refApi != null && !isTektonApiVersion(refApi)) {
+                    // Tekton: a ref with both apiVersion and kind is a custom task (CustomRun),
+                    // even `tekton.dev/v1` + `Task` (TaskRef.IsCustomTask).
+                    if (!refApi.isNullOrEmpty() && !refKind.isNullOrEmpty()) {
                         TaskTarget.Custom(refApi, refKind ?: "?", taskRef.str("name"))
                     } else {
                         TaskTarget.TaskByRef(ref(taskRef))
@@ -114,7 +148,8 @@ object PsiLoader {
                 m.map("taskSpec") != null -> {
                     val ts = m.map("taskSpec")!!
                     val customApi = ts.str("apiVersion")
-                    if (customApi != null && !isTektonApiVersion(customApi)) TaskTarget.Custom(customApi, ts.str("kind") ?: "?", null)
+                    val customKind = ts.str("kind")
+                    if (!customApi.isNullOrEmpty() && !customKind.isNullOrEmpty()) TaskTarget.Custom(customApi, customKind, null)
                     else TaskTarget.InlineTask(task(api, "Task", m.str("name") ?: "", ts, src(ts), src(ts)))
                 }
                 pipelineRef != null -> TaskTarget.PipelineByRef(ref(pipelineRef))
@@ -127,8 +162,13 @@ object PsiLoader {
                 name = m.str("name") ?: "",
                 target = target,
                 params = paramValues(m.seq("params")),
-                workspaces = workspaceBindings(m.seq("workspaces")),
+                // An omitted `workspace:` means the pipeline workspace of the same name.
+                workspaces = workspaceBindings(m.seq("workspaces")).map { if (it.workspace == null) it.copy(workspace = it.name) else it },
                 runAfter = m.seq("runAfter")?.items?.mapNotNull { (it.value as? YAMLScalar)?.textValue } ?: emptyList(),
+                runAfterSources = m.seq("runAfter")?.items?.mapNotNull { (it.value as? YAMLScalar)?.let { s -> src(s) } } ?: emptyList(),
+                texts = texts(m, "", setOf("taskSpec", "pipelineSpec", "name", "runAfter")),
+                targetKeys = listOf("taskRef", "taskSpec", "pipelineRef", "pipelineSpec").filter { m.getKeyValueByKey(it) != null },
+                pipelineResources = listOfNotNull(m.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
                 whenExprs = m.seq("when").maps().map { w ->
                     WhenExpr(
                         input = w.str("input") ?: "",
@@ -138,7 +178,9 @@ object PsiLoader {
                         source = src(w),
                     )
                 },
-                matrix = m.map("matrix")?.let { mx -> Matrix(paramValues(mx.seq("params")), src(mx)) },
+                matrix = m.map("matrix")?.let { mx ->
+                    Matrix(paramValues(mx.seq("params")), src(mx), mx.seq("include").maps().flatMap { paramValues(it.seq("params")) })
+                },
                 source = src(m),
                 nameSource = keySrc(m, "name") ?: src(m),
             )
@@ -167,30 +209,32 @@ object PsiLoader {
             ParamSpec(
                 name = m.str("name") ?: "",
                 type = paramType(m.str("type")) .let { t ->
-                    // Untyped params with a list/map default are arrays/objects.
-                    if (m.str("type") == null) when (default) {
-                        is YAMLSequence -> ParamType.ARRAY
-                        is YAMLMapping -> ParamType.OBJECT
+                    // Tekton's order when `type` is absent: `properties` → object, then the default's shape.
+                    if (m.str("type") == null) when {
+                        m.getKeyValueByKey("properties") != null -> ParamType.OBJECT
+                        default is YAMLSequence -> ParamType.ARRAY
+                        default is YAMLMapping -> ParamType.OBJECT
                         else -> t
                     } else t
                 },
                 default = value(default),
                 description = m.str("description"),
                 source = src(m),
+                nameSource = keySrc(m, "name") ?: src(m),
             )
         }
 
         fun paramValues(s: YAMLSequence?): List<ParamValue> = s.maps().map { m ->
             val v = m.getKeyValueByKey("value")?.value
-            ParamValue(m.str("name") ?: "", value(v) ?: Value.Str("", src(m)), src(m))
+            ParamValue(m.str("name") ?: "", value(v) ?: Value.Str("", src(m)), src(m), keySrc(m, "name") ?: src(m))
         }
 
         fun workspaceDecls(s: YAMLSequence?): List<WorkspaceDecl> = s.maps().map { m ->
-            WorkspaceDecl(m.str("name") ?: "", m.str("optional") == "true", m.str("readOnly") == "true", src(m))
+            WorkspaceDecl(m.str("name") ?: "", m.str("optional") == "true", m.str("readOnly") == "true", src(m), keySrc(m, "name") ?: src(m))
         }
 
         fun workspaceBindings(s: YAMLSequence?): List<WorkspaceBinding> = s.maps().map { m ->
-            WorkspaceBinding(m.str("name") ?: "", m.str("workspace"), m.str("subPath"), src(m))
+            WorkspaceBinding(m.str("name") ?: "", m.str("workspace"), m.str("subPath"), src(m), keySrc(m, "name") ?: src(m))
         }
 
         fun value(v: YAMLValue?): Value? = when (v) {

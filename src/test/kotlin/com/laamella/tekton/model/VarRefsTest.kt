@@ -38,4 +38,20 @@ class VarRefsTest {
     fun otherReferences() {
         assertIs<VarRef.Other>(VarRefs.find("$(results.out.path)").single())
     }
+
+    @Test
+    fun nestedAndUnclosed() {
+        val refs = VarRefs.find("x=$(cat $(workspaces.src.path)/f) $(echo $(params.a)) $(oops $(params.b)")
+        assertEquals("src", assertIs<VarRef.Workspace>(refs[0]).name)
+        assertEquals(listOf("a", "b"), refs.filterIsInstance<VarRef.Param>().map { it.name })
+    }
+
+    @Test
+    fun indexingLegacyFinallyAndReason() {
+        val refs = VarRefs.find("$(params.arr[0]) $(params['arr'][1]) $(inputs.params.old) $(finally.f.results.r) $(tasks.t.reason)")
+        assertEquals(listOf("arr", "arr", "old"), refs.filterIsInstance<VarRef.Param>().map { it.name })
+        assertTrue(refs.filterIsInstance<VarRef.Param>().none { it.star })
+        assertEquals("f", assertIs<VarRef.TaskResult>(refs[3]).task)
+        assertEquals("t", assertIs<VarRef.TaskStatus>(refs[4]).task)
+    }
 }

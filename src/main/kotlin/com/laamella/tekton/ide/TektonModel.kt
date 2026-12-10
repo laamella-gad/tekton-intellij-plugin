@@ -13,7 +13,6 @@ import org.jetbrains.yaml.psi.YAMLFile
 
 /** Project-level access to the model: graph building and local reference resolution. */
 object TektonModel {
-    private val TASK_KINDS = listOf("Task", "ClusterTask")
     private val PIPELINE_KINDS = listOf("Pipeline")
 
     /**
@@ -24,7 +23,7 @@ object TektonModel {
         val local = (context as? YAMLFile)?.let { f -> TaskResolver.of(PsiLoader.load(f).map { it.resource }) } ?: TaskResolver.NONE
         return TaskResolver { ref, wantPipeline ->
             local.resolve(ref, wantPipeline) ?: Versions.pick(
-                TektonResourceIndex.findAll(project, if (wantPipeline) PIPELINE_KINDS else ref.kind?.let { listOf(it) } ?: TASK_KINDS, ref.name),
+                TektonResourceIndex.findAll(project, if (wantPipeline) PIPELINE_KINDS else listOf(ref.kind ?: "Task"), ref.name),
                 ref.version,
                 context?.virtualFile?.url,
             )
@@ -35,12 +34,12 @@ object TektonModel {
     fun pipelineOf(project: Project, r: TektonResource, context: PsiFile?): Pipeline? = when (r) {
         is Pipeline -> r
         is PipelineRun -> {
-            val pac = PipelinesAsCode.resources(r, context)
+            val pac = if (PipelinesAsCode.applies(r, context)) PipelinesAsCode.resources(r, context) else emptyList()
+            // PaC also inlines a by-name pipelineRef, so the run's params and workspaces propagate.
+            val pacPipeline = (r.pipelineRef as? Ref.Local)?.let { ref -> pac.filterIsInstance<Pipeline>().firstOrNull { it.name == ref.name } }
             val p = r.effectivePipelineSpec
-                ?: (r.pipelineRef as? Ref.Local)?.let { ref ->
-                    pac.filterIsInstance<Pipeline>().firstOrNull { it.name == ref.name }
-                        ?: resolver(project, context).resolve(ref, true) as? Pipeline
-                }
+                ?: pacPipeline?.let { r.copy(pipelineSpec = it).effectivePipelineSpec }
+                ?: (r.pipelineRef as? Ref.Local)?.let { ref -> resolver(project, context).resolve(ref, true) as? Pipeline }
             p?.let { withRunValues(PipelinesAsCode.inline(it, pac.filterIsInstance<Task>()), r) }
         }
         else -> null

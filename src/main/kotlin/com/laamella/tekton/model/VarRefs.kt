@@ -25,42 +25,41 @@ sealed interface VarRef {
 
 /** Small hand-written scanner for `$(...)` references (design §4.1). */
 object VarRefs {
+    /**
+     * Like Tekton's unanchored substitution regexes: every `$(` is tried and matched up to the
+     * first `)`, so refs nested in shell command substitution (`$(cat $(params.x))`) are found,
+     * and an unclosed `$(` does not hide later refs.
+     */
     fun find(s: String): List<VarRef> {
         val out = ArrayList<VarRef>()
         var i = 0
         while (true) {
             val at = s.indexOf("$(", i)
             if (at < 0) break
-            // `$$(` is not an escape in Tekton, but `$((` is shell arithmetic: skip it.
+            // `$((` is shell arithmetic: skip it.
             if (at + 2 < s.length && s[at + 2] == '(') { i = at + 3; continue }
-            var depth = 0
-            var j = at + 1
-            var close = -1
-            while (j < s.length) {
-                when (s[j]) {
-                    '(' -> depth++
-                    ')' -> { depth--; if (depth == 0) { close = j; break } }
-                }
-                j++
-            }
+            val close = s.indexOf(')', at + 2)
             if (close < 0) break
             val inner = s.substring(at + 2, close)
-            classify(inner, at, close + 1, s.substring(at, close + 1))?.let { out += it }
-            i = close + 1
+            val ref = classify(inner, at, close + 1, s.substring(at, close + 1))
+            if (ref != null) { out += ref; i = close + 1 } else i = at + 2
         }
         return out
     }
 
-    private val PARAM_BRACKET = Regex("""^params\[['"]([^'"]+)['"]](\[\*])?$""")
-    private val PARAM_DOT = Regex("""^params\.([A-Za-z0-9_-]+)(\[\*]|\.([A-Za-z0-9_-]+))?$""")
-    private val TASK_RESULT = Regex("""^tasks\.([A-Za-z0-9_-]+)\.results\.([A-Za-z0-9_-]+)(\[.*]|\..*)?$""")
-    private val TASK_STATUS = Regex("""^tasks\.(?:([A-Za-z0-9_-]+)\.)?status$""")
+    // `inputs.params` is the legacy Task form, still substituted by Tekton.
+    private val PARAM_BRACKET = Regex("""^(?:inputs\.)?params\[['"]([^'"]+)['"]](\[\*]|\[\d+])?$""")
+    private val PARAM_DOT = Regex("""^(?:inputs\.)?params\.([A-Za-z0-9_-]+)(\[\*]|\[\d+]|\.([A-Za-z0-9_-]+))?$""")
+    // `finally.t.results.r` is valid in Pipeline results.
+    private val TASK_RESULT = Regex("""^(?:tasks|finally)\.([A-Za-z0-9_-]+)\.results\.([A-Za-z0-9_-]+)(\[.*]|\..*)?$""")
+    // `tasks.t.reason` is an execution-status ref like `tasks.t.status`.
+    private val TASK_STATUS = Regex("""^tasks\.(?:([A-Za-z0-9_-]+)\.)?(?:status|reason)$""")
     private val WORKSPACE = Regex("""^workspaces\.([A-Za-z0-9_-]+)(?:\.([A-Za-z]+))?$""")
 
     private fun classify(inner: String, start: Int, end: Int, text: String): VarRef? {
         if (inner.isEmpty() || inner != inner.trim()) return null
         PARAM_BRACKET.find(inner)?.let { m ->
-            return VarRef.Param(m.groupValues[1], null, m.groupValues[2].isNotEmpty(), start, end, text)
+            return VarRef.Param(m.groupValues[1], null, m.groupValues[2] == "[*]", start, end, text)
         }
         PARAM_DOT.find(inner)?.let { m ->
             val star = m.groupValues[2] == "[*]"

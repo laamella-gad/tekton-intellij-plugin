@@ -121,6 +121,86 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals(listOf("STATUS", "TEST_OUTPUT"), (g.node("a") as TaskNode).outputs.map { it.name })
     }
 
+    fun testTektonSemanticsFromReview() {
+        val f = myFixture.addFileToProject("sem.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: ext
+            spec:
+              params:
+                - name: cfg
+                  properties:
+                    a: {type: string}
+                - name: x
+              workspaces:
+                - name: src
+              steps:
+                - image: alpine
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              params:
+                - name: level
+                  default: "1"
+              workspaces:
+                - name: src
+                - name: cache
+              tasks:
+                - name: a
+                  taskSpec:
+                    results:
+                      - name: out
+                    steps:
+                      - image: alpine
+                - name: inline
+                  taskSpec:
+                    params:
+                      - name: level
+                        default: "9"
+                    steps:
+                      - image: alpine
+                        script: echo $(tasks.a.results.out) $(workspaces.cache.path)
+                - name: m
+                  taskRef:
+                    name: ext
+                  matrix:
+                    include:
+                      - name: one
+                        params:
+                          - name: x
+                            value: ${'$'}(tasks.a.results.out)
+                  workspaces:
+                    - name: src
+                - name: custom
+                  taskRef:
+                    apiVersion: tekton.dev/v1
+                    kind: Task
+                    name: ext
+        """.trimIndent()) as YAMLFile
+        val rs = PsiLoader.load(f).map { it.resource }
+        assertEquals(ParamType.OBJECT, (rs[0] as Task).params.first { it.name == "cfg" }.type)
+        val p = rs[1] as Pipeline
+        assertTrue(p.tasks.first { it.name == "custom" }.target is TaskTarget.Custom)
+        val g = TektonModel.graph(project, p, f)
+        val inline = g.node("inline") as TaskNode
+        // A pipeline param of the same name beats the taskSpec default.
+        assertEquals(PortState.BOUND, inline.inputs.first { it.name == "level" }.state)
+        assertTrue(g.edges.any { it.from.node == PARAMS && it.to == PortRef("inline", "level") })
+        // Result refs in an inline task's steps create ordering; used workspaces propagate.
+        assertTrue(g.edges.any { it.from.node == "a" && it.to.node == "inline" && it.kind == EdgeKind.DATA })
+        assertEquals(PortState.BOUND, inline.workspaces.first { it.name == "cache" }.state)
+        // matrix.include params count as passed and create edges; `workspace:` defaults to the name.
+        val m = g.node("m") as TaskNode
+        assertEquals(PortState.MATRIX, m.inputs.first { it.name == "x" }.state)
+        assertTrue(g.edges.any { it.from.node == "a" && it.to == PortRef("m", "x") })
+        assertEquals(PortState.BOUND, m.workspaces.first { it.name == "src" }.state)
+        assertEquals(listOf("a", "custom"), g.stages()[0].map { it.id })
+    }
+
     fun testPipelineParamValuesShowDefaultsOrRunValues() {
         myFixture.addFileToProject("p.yaml", """
             apiVersion: tekton.dev/v1

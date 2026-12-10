@@ -110,6 +110,8 @@ data class PipelineGraph(val pipeline: Pipeline, val nodes: List<Node>, val edge
 
 /** Builds the port graph of a Pipeline (design §4.2). */
 object GraphBuilder {
+    /** Params whose values may hold refs: `params`, `matrix.params`, `matrix.include[].params`. */
+    private fun valueParams(pt: PipelineTask) = pt.params + (pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList())
 
     fun build(pipeline: Pipeline, resolver: TaskResolver): PipelineGraph {
         val edges = ArrayList<Edge>()
@@ -124,8 +126,9 @@ object GraphBuilder {
             }
         }
         all.forEach { pt ->
-            (pt.params + (pt.matrix?.params ?: emptyList())).forEach { p -> p.value.strings().forEach { scanRefs(it.text) } }
+            valueParams(pt).forEach { p -> p.value.strings().forEach { scanRefs(it.text) } }
             pt.whenExprs.forEach { w -> w.texts().forEach(::scanRefs) }
+            (pt.target as? TaskTarget.InlineTask)?.spec?.texts?.forEach { scanRefs(it.text) }
         }
         pipeline.results.forEach { r -> r.value.strings().forEach { scanRefs(it.text) } }
 
@@ -160,7 +163,12 @@ object GraphBuilder {
                 else -> null
             }
             val passed = pt.params.associateBy { it.name }
-            val matrix = pt.matrix?.params?.associateBy { it.name } ?: emptyMap()
+            val matrix = ((pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList())).associateBy { it.name }
+            val embedded = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
+            val pipelineParams = pipeline.params.map { it.name }.toSet()
+            // Params an embedded spec takes from the pipeline: Tekton propagates every pipeline param
+            // the PipelineTask does not pass, and that value wins over the spec's own default.
+            val propagatedParams = if (embedded) pipelineParams.filter { it !in passed && it !in matrix }.toSet() else emptySet()
 
             fun boundPort(p: ParamValue, type: ParamType?, state: PortState) =
                 Port(p.name, type, state, literalOf(p.value), p.value.display(), p.source)
@@ -173,6 +181,8 @@ object GraphBuilder {
                     inputs += when {
                         m != null -> boundPort(m, spec.type, PortState.MATRIX)
                         p != null -> boundPort(p, spec.type, PortState.BOUND)
+                        spec.name in propagatedParams -> Port(spec.name, spec.type, PortState.BOUND, null,
+                            "\$(params.${spec.name}) (propagated)", spec.source)
                         spec.default != null -> Port(spec.name, spec.type, PortState.DEFAULTED, spec.default.display(),
                             spec.default.display(), spec.source)
                         else -> Port(spec.name, spec.type, PortState.MISSING_REQUIRED, null, null, pt.source)
@@ -180,14 +190,13 @@ object GraphBuilder {
                 }
                 val declared = declParams.map { it.name }.toSet()
                 // Embedded specs receive undeclared params too (Tekton "propagated parameters").
-                val embedded = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
                 pt.params.filter { it.name !in declared }
                     .forEach { inputs += boundPort(it, null, if (embedded) PortState.BOUND else PortState.UNKNOWN) }
-                pt.matrix?.params?.filter { it.name !in declared }
-                    ?.forEach { inputs += boundPort(it, null, if (embedded) PortState.MATRIX else PortState.UNKNOWN) }
+                matrix.values.filter { it.name !in declared }
+                    .forEach { inputs += boundPort(it, null, if (embedded) PortState.MATRIX else PortState.UNKNOWN) }
             } else {
                 pt.params.forEach { inputs += boundPort(it, null, PortState.BOUND) }
-                pt.matrix?.params?.forEach { inputs += boundPort(it, null, PortState.MATRIX) }
+                matrix.values.forEach { inputs += boundPort(it, null, PortState.MATRIX) }
             }
 
             val used = referencedResults[pt.name] ?: emptySet<String>()
@@ -208,11 +217,15 @@ object GraphBuilder {
                 else -> null
             }
             // Embedded task specs also receive pipeline workspaces of the same name without a
-            // binding (Tekton "propagated workspaces").
-            val embeddedTask = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
+            // binding (Tekton "propagated workspaces"): those they declare, and those their steps
+            // use through `$(workspaces.x.*)` without declaring them.
+            val embeddedTask = embedded
+            val inlineTexts = (pt.target as? TaskTarget.InlineTask)?.spec?.texts ?: emptyList()
+            val usedWs = inlineTexts.flatMap { VarRefs.find(it.text) }.filterIsInstance<VarRef.Workspace>().map { it.name }
             val propagatedWs = if (embeddedTask && declWs != null) {
-                declWs.filter { d -> pt.workspaces.none { it.name == d.name } && pipeline.workspaces.any { it.name == d.name } }
-                    .map { WorkspaceBinding(it.name, it.name, null, it.source) }
+                ((declWs.map { it.name }) + usedWs).distinct()
+                    .filter { n -> pt.workspaces.none { it.name == n } && pipeline.workspaces.any { it.name == n } }
+                    .map { n -> WorkspaceBinding(n, n, null, declWs.firstOrNull { it.name == n }?.source ?: pt.source) }
             } else emptyList()
             val boundWs = (pt.workspaces + propagatedWs).associateBy { it.name }
             val workspaces = if (declWs != null) {
@@ -227,7 +240,9 @@ object GraphBuilder {
                     Port(d.name, null, state, shown, shown, b?.source ?: d.source)
                 } + pt.workspaces.filter { b -> declWs.none { it.name == b.name } }
                     // Embedded specs accept undeclared workspace bindings (propagated workspaces).
-                    .map { Port(it.name, null, if (embeddedTask) PortState.BOUND else PortState.UNKNOWN, it.workspace, it.workspace, it.source) }
+                    .map { Port(it.name, null, if (embeddedTask) PortState.BOUND else PortState.UNKNOWN, it.workspace, it.workspace, it.source) } +
+                    propagatedWs.filter { b -> declWs.none { it.name == b.name } }
+                        .map { Port(it.name, null, PortState.BOUND, "${it.workspace} (propagated)", it.workspace, it.source) }
             } else {
                 pt.workspaces.map { Port(it.name, null, PortState.BOUND, it.workspace, it.workspace, it.source) }
             }
@@ -235,7 +250,20 @@ object GraphBuilder {
             nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index)
 
             // Edges into this task.
-            (pt.params + (pt.matrix?.params ?: emptyList())).forEach { addValueEdges(it.value, PortRef(pt.name, it.name)) }
+            valueParams(pt).forEach { addValueEdges(it.value, PortRef(pt.name, it.name)) }
+            inputs.filter { it.name in propagatedParams && it.expression?.endsWith("(propagated)") == true }.forEach {
+                edges += Edge(PortRef(PARAMS, it.name), PortRef(pt.name, it.name), EdgeKind.PIPELINE_PARAM, it.expression)
+            }
+            // Refs inside an embedded taskSpec's steps: results create ordering (Tekton
+            // PipelineTask.Deps), undeclared pipeline params are propagated.
+            val inlineDeclared = (declParams ?: emptyList()).map { it.name }.toSet()
+            for (t in inlineTexts) for (ref in VarRefs.find(t.text)) when (ref) {
+                is VarRef.TaskResult -> if (ref.task in taskNames && ref.task != pt.name)
+                    edges += Edge(PortRef(ref.task, ref.result), PortRef(pt.name, null), EdgeKind.DATA, t.text)
+                is VarRef.Param -> if (ref.name !in inlineDeclared && ref.name in pipelineParams && ref.name !in passed)
+                    edges += Edge(PortRef(PARAMS, ref.name), PortRef(pt.name, null), EdgeKind.PIPELINE_PARAM, t.text)
+                else -> {}
+            }
             pt.runAfter.filter { it in taskNames }.forEach {
                 edges += Edge(PortRef(it, null), PortRef(pt.name, null), EdgeKind.RUN_AFTER, "runAfter: $it")
             }

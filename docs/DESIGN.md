@@ -309,7 +309,10 @@ project open and via the tool window's refresh button.
 For a `taskRef` / `pipelineRef` / StepAction `ref`:
 
 1. **Inline** `taskSpec` / `pipelineSpec`.
-2. **Project index** (§5.1), matching kind + name (+ namespace if set on both sides).
+2. **Project index** (§5.1), matching kind + name. Namespaces are not compared: a cluster
+   decides those at apply time. A `taskRef` without `kind` means `Task` (never `ClusterTask`).
+   A `taskRef` with both `apiVersion` and `kind` is a custom task (CustomRun) and is not
+   resolved, even `tekton.dev/v1` + `Task`, as in Tekton's `TaskRef.IsCustomTask`.
 3. **Kustomize-rendered resources** of the same root.
 4. **Project sources**, in configured order.
 5. **Global sources**, in configured order.
@@ -330,11 +333,14 @@ candidates (no warning).
   sharing the most folders with the referencing file (`task/x/0.2/tests/p.yaml` →
   `task/x/0.2/x.yaml`).
 
-**Pipelines-as-Code:** the `pipelinesascode.tekton.dev/task` and `.../pipeline` annotations
-(including the `-N` suffixed forms) of a PipelineRun name files that PaC fetches and inlines.
-Local paths in them are resolved against the run's folder and its ancestors (they are
-repository-root relative); URLs and Hub names are skipped. Tasks found this way replace by-name
-refs as embedded specs, so propagated params and workspaces apply to them.
+**Pipelines-as-Code** (for runs in `.tekton/` or carrying PaC annotations), following PaC's
+`pkg/resolve`: every Task and Pipeline in the `.tekton/` folder is inlined by name, plus the files
+named in the `pipelinesascode.tekton.dev/task(-N)` and `.../pipeline` annotations of the run
+and of the Pipeline it uses; annotated files win on a name clash. An annotation value is a repo
+file only if it contains `/` (repository-root relative, so looked up from the run's folder
+upwards); URLs and Hub names (`git-clone`, `foo.yaml`) are skipped. Tasks replace by-name refs
+without a resolver (never `ClusterTask`); a by-name `pipelineRef` becomes a `pipelineSpec`. Both
+become embedded specs, so propagated params and workspaces apply to them.
 
 Unresolved → `ResolvedTask` absent; graph node drawn with a dashed border and "?" and rules needing
 the target's spec (param/workspace matching) are skipped for that node instead of producing
@@ -380,8 +386,8 @@ writes by hand are honored.
 | TKN-S004 | Param type mismatch (string ↔ array ↔ object; object keys missing) | error |
 | TKN-S005 | `$(params.x)` references undeclared param (Task or Pipeline scope) | error |
 | TKN-S006 | Task workspace (non-optional) not bound; binding to unknown pipeline workspace | error |
-| TKN-S007 | `$(tasks.t.results.r)`: unknown task, unknown result, or task is a `finally` task referenced from `tasks` | error |
-| TKN-S008 | `runAfter` names unknown task or a `finally` task | error |
+| TKN-S007 | `$(tasks.t.results.r)`: unknown task, unknown result, a `finally` task referenced from `tasks` or from another `finally` task, or a task that runs a Pipeline (Pipelines-in-Pipelines results are rejected) | error |
+| TKN-S008 | `runAfter` names an unknown task or a `finally` task, or appears on a `finally` task at all | error |
 | TKN-S009 | Cycle in `runAfter` ∪ result-ref edges | error |
 | TKN-S010 | Duplicate PipelineTask names / param names / workspace names | error |
 | TKN-S011 | Names not DNS-1123 compliant | error |
@@ -389,7 +395,7 @@ writes by hand are honored.
 | TKN-S013 | Pipeline result value references nonexistent task result | error |
 | TKN-S014 | Unused Pipeline param / workspace / Task result | weak warning |
 | TKN-S015 | PipelineRun: missing required pipeline params / workspaces, unknown pipeline | error |
-| TKN-S016 | `when` input/values malformed or referencing unknown results | error |
+| TKN-S016 | `when` malformed: `input`+`operator`+non-empty `values`, or `cel` alone (which needs the `enable-cel-in-whenexpression` feature flag); refs to unknown results | error |
 | TKN-S017 | Matrix param also in `params`, or matrix on non-array param | error |
 | TKN-S018 | `timeouts`: `tasks + finally > pipeline` | error |
 | TKN-S019 | Deprecated API: `tekton.dev/v1beta1`, `ClusterTask`, `PipelineResources`, `resources:` | warning |
@@ -675,7 +681,8 @@ Rule severities: native inspection profile (no custom UI).
 | EventListener view | Header-level graph EventListener → Triggers → bindings/templates → runs → Pipelines, drills into the pipeline graph (§8.4) |
 | Duplicated trigger config | TKN-B012, weak warning; bindings, interceptors, near-identical templates and PipelineRun fields; only within one EventListener; triggers only (no cross-Pipeline duplicate detection for now) |
 | Same-name resources | Decided by version (`taskRef.version` vs `app.kubernetes.io/version` label or folder); unknown version = unresolved, never a guess; fixture folders and same-tree preference as heuristics (§6.2) |
-| Pipelines-as-Code | `pipelinesascode.tekton.dev/task` files are inlined, so propagation applies (§6.2) |
+| Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |
+| Tekton semantics | Checked against Tekton/PaC sources: nested and indexed `$(...)` refs, `matrix.include`, refs in inline steps order tasks, pipeline params beat embedded defaults, `workspace:` defaults to the binding name, `properties` → object |
 | CLI | Never; single Gradle module |
 | Distribution / license | JetBrains Marketplace, Apache-2.0 |
 

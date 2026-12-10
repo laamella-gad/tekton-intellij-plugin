@@ -1,6 +1,7 @@
 package com.laamella.tekton.analysis
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.laamella.tekton.ide.PipelinesAsCode
 import com.laamella.tekton.ide.TektonModel
 import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.model.*
@@ -97,5 +98,59 @@ class ResolutionTest : BasePlatformTestCase() {
         assertEquals("switch (Pipelines-as-Code)", n.task.target.display())
         // Task declares no workspaces; under PaC the binding is propagated, not unknown.
         assertTrue(n.workspaces.none { it.state == PortState.UNKNOWN })
+    }
+
+    fun testPipelinesAsCodeInlinesTektonFolderAndPipelineRef() {
+        myFixture.addFileToProject(".tekton/lib/t.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              steps:
+                - image: alpine
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: pl
+            spec:
+              params:
+                - name: level
+                  default: "1"
+              tasks:
+                - name: one
+                  taskRef:
+                    name: t
+                - name: two
+                  taskRef:
+                    name: t
+                    kind: ClusterTask
+        """.trimIndent())
+        val f = myFixture.addFileToProject(".tekton/push.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              name: push
+            spec:
+              pipelineRef:
+                name: pl
+              params:
+                - name: level
+                  value: "7"
+        """.trimIndent()) as YAMLFile
+        val run = PsiLoader.load(f).single().resource as PipelineRun
+        val p = TektonModel.pipelineOf(project, run, f)!!
+        // No annotation needed inside .tekton/; ClusterTask refs are never inlined.
+        assertEquals("t (Pipelines-as-Code)", p.tasks[0].target.display())
+        assertTrue(p.tasks[1].target is TaskTarget.TaskByRef)
+        assertEquals("7", (p.params.single().default as? Value.Str)?.text)
+    }
+
+    fun testPacAnnotationPaths() {
+        assertEquals(listOf("tasks/a.yaml"), PipelinesAsCode.paths(mapOf(
+            "pipelinesascode.tekton.dev/task" to "[git-clone, tasks/a.yaml, foo.yaml, https://x/y.yaml]",
+            "pipelinesascode.tekton.dev/task-max-keep-runs" to "x/y",
+        )))
     }
 }
