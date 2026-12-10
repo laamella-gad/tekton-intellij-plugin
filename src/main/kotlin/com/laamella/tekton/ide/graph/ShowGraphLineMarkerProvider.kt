@@ -4,7 +4,6 @@ import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.editor.markup.GutterIconRenderer
-import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.psi.PsiElement
 import com.laamella.tekton.loader.PsiLoader
 import org.jetbrains.yaml.YAMLTokenTypes
@@ -26,11 +25,10 @@ class ShowGraphLineMarkerProvider : LineMarkerProvider {
         val target = GraphTarget(kind, name, url)
         return LineMarkerInfo(
             element, element.textRange, AllIcons.Actions.ShowAsTree,
-            { "Show $kind '$name' in the Tekton graph" },
+            { "Show $kind '$name' in the Tekton graph tab" },
             { _, e ->
                 val project = e.project ?: return@LineMarkerInfo
-                val tw = ToolWindowManager.getInstance(project).getToolWindow("Tekton") ?: return@LineMarkerInfo
-                tw.activate { TektonGraphPanel.of(project)?.show(target) }
+                TektonGraphService.getInstance(project).open(target)
             },
             GutterIconRenderer.Alignment.LEFT,
             { "Show Tekton graph" },

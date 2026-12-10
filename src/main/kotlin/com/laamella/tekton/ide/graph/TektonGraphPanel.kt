@@ -17,7 +17,6 @@ import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.SimpleToolWindowPanel
-import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.*
 import com.intellij.ui.JBColor
@@ -66,7 +65,7 @@ data class GraphTarget(val kind: String, val name: String, val fileUrl: String) 
     }
 }
 
-/** The "Tekton" tool window content (design §8.1). */
+/** Content of the "Tekton Graph" editor tab (design §8.1). */
 class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(false, true), Disposable {
     private val graph = GraphComponent(project)
     private val combo = ComboBox<GraphTarget>()
@@ -305,12 +304,6 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
     override fun dispose() {}
 
     companion object {
-        fun of(project: Project): TektonGraphPanel? {
-            val tw = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Tekton") ?: return null
-            return tw.contentManager.contents.firstOrNull()?.component as? TektonGraphPanel
-        }
-
-        fun create(project: Project, parent: Disposable): TektonGraphPanel =
-            TektonGraphPanel(project).also { Disposer.register(parent, it) }
+        fun of(project: Project): TektonGraphPanel? = TektonGraphService.getInstance(project).panel()
     }
 }

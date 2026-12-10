@@ -302,7 +302,7 @@ present, else anonymous. Bundles: anonymous or docker config auth.
 **Cache.** `PathManager.getSystemPath()/tekton-viewer/cache/<source-id>/…`, shared across
 projects, outside the project tree. Immutable targets (git commit SHA, versioned hub task,
 bundle by digest) are cached permanently; mutable ones (branch, tag, `latest`) are refreshed on
-project open and via the tool window's refresh button.
+project open and via the graph's refresh button.
 
 ### 6.2 Resolution order
 
@@ -431,7 +431,12 @@ later without forking.
 
 ## 8. UI
 
-### 8.1 Tool window "Tekton"
+### 8.1 Graph editor tab "Tekton Graph"
+
+The graph opens in an editor tab, not a side tool window: pipelines are wide, and a tab gets the
+full editor width and can be split next to the YAML or dragged out into its own window. One tab
+per project, opened by the gutter icon on a Pipeline/PipelineRun `kind:` line or by
+*View | Tekton Graph*; it keeps following the caret of the other editors.
 
 Node-editor style: every task is a box with **input ports** (its params) on the left and **output
 ports** (its results) on the right. Data edges run from a result port to the param port that
@@ -660,7 +665,7 @@ Rule severities: native inspection profile (no custom UI).
 
 ## 12. Milestones
 
-1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph tool window with navigation, structure view.
+1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph view with navigation, structure view.
 2. **M2 — Static lint** *(done)*: `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
 3. **M3 — Resolution:** task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
 4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
@@ -673,6 +678,7 @@ Rule severities: native inspection profile (no custom UI).
 
 | Topic | Decision |
 |---|---|
+| Graph placement | Editor tab, not a side tool window: too narrow for wide pipelines |
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
 | Form factor | IntelliJ plugin, Kotlin, 2025.1+ |
