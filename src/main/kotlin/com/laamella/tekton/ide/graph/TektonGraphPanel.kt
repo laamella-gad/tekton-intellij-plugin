@@ -30,6 +30,8 @@ import com.laamella.tekton.analysis.PipelineGraph
 import com.laamella.tekton.analysis.TaskNode
 import com.laamella.tekton.analysis.ViewOptions
 import com.laamella.tekton.ide.TektonModel
+import com.laamella.tekton.ide.sources.TektonSources
+import com.laamella.tekton.ide.sources.TektonSourcesListener
 import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.loader.TektonResourceIndex
 import com.laamella.tekton.model.*
@@ -94,8 +96,11 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
         }
 
         val group = DefaultActionGroup().apply {
-            add(object : DumbAwareAction("Refresh", "Reload the pipeline graph", AllIcons.Actions.Refresh) {
-                override fun actionPerformed(e: AnActionEvent) = reloadTargets()
+            add(object : DumbAwareAction("Refresh", "Reload the pipeline graph, rescan directory sources and refetch remote refs", AllIcons.Actions.Refresh) {
+                override fun actionPerformed(e: AnActionEvent) {
+                    TektonSources.getInstance(project).refresh()
+                    reloadTargets()
+                }
             })
             add(object : DumbAwareAction("Back", "Back to the parent pipeline", AllIcons.Actions.Back) {
                 override fun actionPerformed(e: AnActionEvent) = drillUp()
@@ -262,6 +267,7 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
             }
         }, this)
 
+        project.messageBus.connect(this).subscribe(TektonSourcesListener.TOPIC, TektonSourcesListener { rebuild(keepSelection = true) })
         project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun selectionChanged(event: FileEditorManagerEvent) = followCaret()
         })

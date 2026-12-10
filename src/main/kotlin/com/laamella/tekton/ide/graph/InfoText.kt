@@ -3,6 +3,7 @@ package com.laamella.tekton.ide.graph
 import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities
 import com.laamella.tekton.analysis.*
 import com.laamella.tekton.model.TaskTarget
+import com.laamella.tekton.model.Unresolved
 
 /** HTML for the info panel and tooltips. */
 object InfoText {
@@ -39,13 +40,21 @@ object InfoText {
         val lines = ArrayList<Pair<String, String>>()
         if (n is TaskNode) {
             lines += "ref" to code(n.task.target.display()) + when {
-                n.isUnresolved -> (((n.task.target as? TaskTarget.TaskByRef)?.ref as? com.laamella.tekton.model.Ref.Local)?.version
-                    ?.takeIf { it != "current" && it != "latest" }
-                    ?.let { " <font color='gray'>(version ${esc(it)} not found in project)</font>" }
-                    ?: " <font color='gray'>(not found in project)</font>")
+                n.isUnresolved -> when (val why = n.why) {
+                    Unresolved.Pending -> " <font color='gray'>(resolving…)</font>"
+                    Unresolved.Ignored -> " <font color='gray'>(ignored)</font>"
+                    Unresolved.NoSource -> " <font color='gray'>(no task source serves it)</font>"
+                    is Unresolved.Failed -> " <font color='gray'>(${esc(why.message)})</font>"
+                    null -> (((n.task.target as? TaskTarget.TaskByRef)?.ref as? com.laamella.tekton.model.Ref.Local)?.version
+                        ?.takeIf { it != "current" && it != "latest" }
+                        ?.let { " <font color='gray'>(version ${esc(it)} not found)</font>" }
+                        ?: " <font color='gray'>(not found)</font>")
+                }
                 n.isCustom -> " <font color='gray'>(custom task, not checked)</font>"
                 else -> ""
             }
+            n.resolved?.source?.file?.takeIf { n.task.target is TaskTarget.TaskByRef || n.task.target is TaskTarget.PipelineByRef }
+                ?.let { lines += "from" to code(it.substringAfter("://").let { p -> if (p.length > 70) "…" + p.takeLast(69) else p }) }
             if (n.isFinally) lines += "section" to "finally"
             if (n.task.runAfter.isNotEmpty()) lines += "runAfter" to code(n.task.runAfter.joinToString(", "))
             n.task.whenExprs.forEach { lines += "when" to code(it.display()) }

@@ -35,6 +35,8 @@ data class TaskNode(
     val workspaces: List<Port>,
     /** YAML order, used to break ties in the layout. */
     val order: Int,
+    /** Why the ref did not resolve, when the resolver says. */
+    val why: Unresolved? = null,
 ) : Node {
     override val title get() = task.name
     override val source get() = task.nameSource
@@ -151,9 +153,9 @@ object GraphBuilder {
         all.forEachIndexed { index, pt ->
             val isFinally = index >= pipeline.tasks.size
             val resolved: TektonResource? = when (val t = pt.target) {
-                is TaskTarget.TaskByRef -> (t.ref as? Ref.Local)?.let { resolver.resolve(it, false) }
+                is TaskTarget.TaskByRef -> resolver.resolve(t.ref, false)
                 is TaskTarget.InlineTask -> t.spec
-                is TaskTarget.PipelineByRef -> (t.ref as? Ref.Local)?.let { resolver.resolve(it, true) }
+                is TaskTarget.PipelineByRef -> resolver.resolve(t.ref, true)
                 is TaskTarget.InlinePipeline -> t.spec
                 else -> null
             }
@@ -247,7 +249,9 @@ object GraphBuilder {
                 pt.workspaces.map { Port(it.name, null, PortState.BOUND, it.workspace, it.workspace, it.source) }
             }
 
-            nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index)
+            val ref = (pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref
+            val why = if (resolved == null && ref != null) resolver.whyNot(ref, pt.target is TaskTarget.PipelineByRef) else null
+            nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index, why)
 
             // Edges into this task.
             valueParams(pt).forEach { addValueEdges(it.value, PortRef(pt.name, it.name)) }

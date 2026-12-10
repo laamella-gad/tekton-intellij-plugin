@@ -10,6 +10,8 @@
             <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
             <li>Inspections for unresolved references, param and workspace mismatches, pipeline structure,
             deprecated API and malformed <code>$(...)</code> references.</li>
+            <li>Task sources: resolve refs from local directories, git repositories (raw files over HTTPS),
+            Artifact Hub and OCI bundles, per project or globally, with a cache and an offline mode.</li>
             <li>Ctrl+Click on task refs, <code>runAfter</code> entries and <code>$(...)</code> references.</li>
         </ul>
         <p>This is a community plugin. It is not affiliated with or endorsed by the Tekton project or the
@@ -40,6 +42,8 @@
         <localInspection language="yaml" shortName="TektonVariableSyntax" displayName="Malformed variable references" groupName="Tekton"
                          enabledByDefault="true" level="WARNING"
                          implementationClass="com.laamella.tekton.ide.lint.TektonVariableSyntaxInspection"/>
+        <projectConfigurable parentId="tools" id="tekton.sources" displayName="Tekton Task Sources"
+                             instance="com.laamella.tekton.ide.sources.SourcesConfigurable"/>
         <gotoDeclarationHandler implementation="com.laamella.tekton.ide.lint.TektonGotoDeclarationHandler"/>
     </extensions>
 

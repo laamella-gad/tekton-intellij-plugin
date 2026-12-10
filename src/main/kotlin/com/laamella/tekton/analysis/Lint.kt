@@ -11,7 +11,11 @@ enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, 
  * A rule violation at [source]. When [refText] is given, it is the exact text inside [source]
  * to highlight (e.g. one `$(...)` in a long script).
  */
-data class Finding(val ruleId: String, val severity: Severity, val message: String, val source: SourceRef, val refText: String? = null) {
+/** [unresolved] is set on TKN-S001 findings: the ref and whether it wants a Pipeline, for the IDE's source actions. */
+data class Finding(
+    val ruleId: String, val severity: Severity, val message: String, val source: SourceRef, val refText: String? = null,
+    val unresolved: Pair<Ref, Boolean>? = null,
+) {
     val category: LintCategory get() = Lint.categoryOf(ruleId)
 }
 
@@ -240,11 +244,41 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
 
         fun target(pt: PipelineTask): TektonResource? = resolved.getOrPut(pt.name) {
             when (val t = pt.target) {
-                is TaskTarget.TaskByRef -> (t.ref as? Ref.Local)?.let { ctx.resolver.resolve(it, false) }
-                is TaskTarget.PipelineByRef -> (t.ref as? Ref.Local)?.let { ctx.resolver.resolve(it, true) }
+                is TaskTarget.TaskByRef -> ctx.resolver.resolve(t.ref, false)
+                is TaskTarget.PipelineByRef -> ctx.resolver.resolve(t.ref, true)
                 is TaskTarget.InlineTask -> t.spec
                 is TaskTarget.InlinePipeline -> t.spec
                 else -> null
+            }
+        }
+
+        /** TKN-S001 (design §6.3): error for a plain name found nowhere, warning for remote refs. */
+        private fun unresolved(anyRef: Ref, wantPipeline: Boolean) {
+            val why = ctx.resolver.whyNot(anyRef, wantPipeline)
+            if (why == Unresolved.Pending || why == Unresolved.Ignored) return
+            val what = if (wantPipeline) "Pipeline" else "Task"
+            fun s001(severity: Severity, message: String)
+                { out += Finding("TKN-S001", severity, message, anyRef.source, unresolved = anyRef to wantPipeline) }
+            when (anyRef) {
+                is Ref.Resolver -> when (why) {
+                    is Unresolved.Failed -> s001(Severity.WARNING, "Cannot resolve ${anyRef.display()}: ${why.message}")
+                    Unresolved.NoSource -> s001(Severity.WARNING, when (anyRef.resolver) {
+                        "git", "hub", "bundles" -> "No task source serves ${anyRef.display()}; add one or ignore the ref"
+                        "http" -> "Cannot check ${anyRef.display()}: http resolver refs are not fetched; ignore the ref"
+                        else -> "No directory source has ${anyRef.display()}; add one or ignore the ref"
+                    })
+                    else -> {} // PSI-free lint without sources: nothing to say
+                }
+                is Ref.Local -> {
+                    if (why is Unresolved.Failed) return s001(Severity.WARNING, "$what '${anyRef.name}': ${why.message}")
+                    val other = anyRef.version?.let { ctx.resolver.resolve(anyRef.copy(version = null), wantPipeline) }
+                    // ClusterTasks live in the cluster, never in a repository.
+                    val cluster = anyRef.kind == "ClusterTask"
+                    s001(if (ctx.lenient || cluster) Severity.WARNING else Severity.ERROR,
+                        if (other != null) "$what '${anyRef.name}' version ${anyRef.version} not found in the project or task sources"
+                        else if (cluster) "ClusterTask '${anyRef.name}' is not in the project; it must exist in the cluster"
+                        else "$what '${anyRef.name}' not found in the project or task sources")
+                }
             }
         }
 
@@ -271,21 +305,12 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 add("TKN-S012", Severity.ERROR, "A pipeline task needs exactly one of taskRef, taskSpec, pipelineRef, pipelineSpec" +
                     (if (pt.targetKeys.isEmpty()) "" else " (has ${pt.targetKeys.joinToString()})"), pt.nameSource)
             pt.pipelineResources.forEach { add("TKN-S019", Severity.WARNING, "PipelineResources were removed in Tekton v1", it) }
-            val ref = ((pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref) as? Ref.Local
+            val anyRef = (pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref
+            val ref = anyRef as? Ref.Local
             if (ref?.kind == "ClusterTask")
                 add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", ref.source)
             val target = target(pt)
-            if (ref != null && target == null) {
-                val wantPipeline = pt.target is TaskTarget.PipelineByRef
-                val what = if (wantPipeline) "Pipeline" else "Task"
-                val other = ref.version?.let { ctx.resolver.resolve(ref.copy(version = null), wantPipeline) }
-                // ClusterTasks live in the cluster, never in a repository.
-                val cluster = ref.kind == "ClusterTask"
-                add("TKN-S001", if (ctx.lenient || cluster) Severity.WARNING else Severity.ERROR,
-                    if (other != null) "$what '${ref.name}' version ${ref.version} not found in the project"
-                    else if (cluster) "ClusterTask '${ref.name}' is not in the project; it must exist in the cluster"
-                    else "$what '${ref.name}' not found in the project", ref.source)
-            }
+            if (anyRef != null && target == null) unresolved(anyRef, pt.target is TaskTarget.PipelineByRef)
             runAfter(pt, isFinally)
             whens(pt)
             matrix(pt)

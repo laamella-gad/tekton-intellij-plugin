@@ -105,7 +105,8 @@ sealed interface Ref {
     fun display(): String = when (this) {
         is Local -> name + (version?.let { "@$it" } ?: "")
         is Resolver -> {
-            val name = params.firstOrNull { it.name == "name" }?.value?.display()
+            fun p(n: String) = params.firstOrNull { it.name == n }?.value?.display()
+            val name = p("name") ?: p("pathInRepo")?.trimStart('/') ?: p("url")?.substringAfterLast('/')
             val ver = params.firstOrNull { it.name == "version" || it.name == "revision" }?.value?.display()
             "$resolver: ${name ?: "?"}" + (ver?.let { "@$it" } ?: "")
         }
@@ -253,14 +254,33 @@ data class OtherResource(
     override val pipelineResources: List<SourceRef> = emptyList(),
 ) : TektonResource
 
-/** Looks up Tasks/Pipelines by local name. Implemented by the IDE layer over the project index. */
+/** Why a ref did not resolve, when the resolver knows more than "not found". */
+sealed interface Unresolved {
+    /** A fetch or directory scan is under way; rules needing the target wait for it. */
+    data object Pending : Unresolved
+    /** An ignore pattern matches the ref. */
+    data object Ignored : Unresolved
+    /** A remote ref that no configured task source serves. */
+    data object NoSource : Unresolved
+    /** A source serves the ref, but fetching failed or the content lacks the resource. */
+    data class Failed(val message: String) : Unresolved
+}
+
+/**
+ * Looks up the Task/Pipeline a ref points at. Implemented by the IDE layer over the project index
+ * and the task sources (design §6.2).
+ */
 fun interface TaskResolver {
-    fun resolve(ref: Ref.Local, wantPipeline: Boolean): TektonResource?
+    fun resolve(ref: Ref, wantPipeline: Boolean): TektonResource?
+
+    /** Why [ref] did not resolve; null when there is nothing more to say than "not found". */
+    fun whyNot(ref: Ref, wantPipeline: Boolean): Unresolved? = null
 
     companion object {
         val NONE = TaskResolver { _, _ -> null }
 
         fun of(resources: Collection<TektonResource>) = TaskResolver { ref, wantPipeline ->
+            if (ref !is Ref.Local) return@TaskResolver null
             Versions.pick(resources.filter { r -> r.name == ref.name &&
                 (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind ?: "Task") == r.kind)) }, ref.version)
         }

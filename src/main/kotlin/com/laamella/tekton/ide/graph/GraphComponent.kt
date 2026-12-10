@@ -341,6 +341,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val badge = when {
             hasError -> "✖"
             hasWarning -> "▲"
+            unresolved && task?.why == com.laamella.tekton.model.Unresolved.Pending -> "…"
             unresolved -> "?"
             else -> null
         }

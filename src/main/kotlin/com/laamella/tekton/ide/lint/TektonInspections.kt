@@ -14,13 +14,16 @@ import com.laamella.tekton.analysis.LintContext
 import com.laamella.tekton.analysis.Severity
 import com.laamella.tekton.ide.PipelinesAsCode
 import com.laamella.tekton.ide.TektonModel
+import com.laamella.tekton.ide.sources.AddSourceFix
+import com.laamella.tekton.ide.sources.IgnoreRefFix
+import com.laamella.tekton.ide.sources.TektonSources
 import com.laamella.tekton.loader.PsiLoader
 import org.jetbrains.yaml.psi.YAMLFile
 
 /** Lint findings located in one file. Cached until any PSI changes, since refs cross files. */
 object TektonLint {
     fun findings(file: YAMLFile): List<Finding> = CachedValuesManager.getCachedValue(file) {
-        CachedValueProvider.Result.create(compute(file), PsiModificationTracker.MODIFICATION_COUNT)
+        CachedValueProvider.Result.create(compute(file), PsiModificationTracker.MODIFICATION_COUNT, TektonSources.getInstance(file.project).tracker)
     }
 
     private fun compute(file: YAMLFile): List<Finding> {
@@ -39,7 +42,8 @@ object TektonLint {
 /**
  * One inspection per [LintCategory] (design §7), so each can be toggled and re-leveled in the
  * inspection profile. Error findings follow the profile level; warnings and weak warnings keep
- * their own. No quick fixes: the plugin never edits YAML.
+ * their own. The plugin never edits YAML: the only fixes are the task-source and ignore actions
+ * on unresolved refs, which change plugin settings.
  */
 abstract class TektonInspection(private val category: LintCategory) : LocalInspectionTool() {
     override fun checkFile(file: PsiFile, manager: InspectionManager, isOnTheFly: Boolean): Array<ProblemDescriptor>? {
@@ -56,8 +60,15 @@ abstract class TektonInspection(private val category: LintCategory) : LocalInspe
                 Severity.WEAK -> ProblemHighlightType.WEAK_WARNING
             }
             manager.createProblemDescriptor(element, range.shiftLeft(element.textRange.startOffset),
-                "[${f.ruleId.removePrefix("TKN-")}] ${f.message}", type, isOnTheFly, *LocalQuickFix.EMPTY_ARRAY)
+                "[${f.ruleId.removePrefix("TKN-")}] ${f.message}", type, isOnTheFly, *fixes(f))
         }.toTypedArray()
+    }
+
+    private fun fixes(f: Finding): Array<LocalQuickFix> {
+        val (ref, wantPipeline) = f.unresolved ?: return LocalQuickFix.EMPTY_ARRAY
+        if ((ref as? com.laamella.tekton.model.Ref.Local)?.kind == "ClusterTask" || (ref as? com.laamella.tekton.model.Ref.Resolver)?.resolver == "http")
+            return arrayOf(IgnoreRefFix(ref, wantPipeline))
+        return arrayOf(AddSourceFix(ref, wantPipeline), IgnoreRefFix(ref, wantPipeline))
     }
 
     private fun rangeOf(f: Finding, text: CharSequence): TextRange? {

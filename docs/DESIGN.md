@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. StepAction refs (S001) come with StepActions in M6, remote sources with M3. M3 onwards not started.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. StepAction refs (S001) come with StepActions in M6. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started; M5 next.
 
 ## 1. Goals and non-goals
 
@@ -282,10 +282,10 @@ further per-reference action.
 
 | Source type | Config | How it is used |
 |---|---|---|
-| Local directory | path | Scanned recursively for Tekton resources; watched via VFS. |
-| Git repository | URL, optional default revision, optional sub-path | Cloned (shallow) into the cache. Serves (a) `resolver: git` refs whose `url` matches, at the revision/path the ref asks for, and (b) plain `name:` refs, by scanning the default revision. |
-| Hub | Artifact Hub (or Tekton Hub) endpoint, optional catalog filter | Serves `resolver: hub` refs: each `name@version` fetched on demand. |
-| OCI registry | registry host (+ optional repo prefix), auth from docker config | Serves `resolver: bundles` refs whose image matches: bundle pulled on demand. |
+| Local directory | path | Scanned recursively (background, a cheap text scan for `kind` + `metadata.name`; dot-folders and `node_modules` skipped) for Tekton resources. Serves plain `name:` refs and, by name (and hub version), `resolver: hub`, `bundles` and `cluster` refs. |
+| Git repository | URL or URL prefix, optional default revision | Serves `resolver: git` refs whose `url` (or `serverURL`/`org`/`repo`) starts with the location. The one file the ref names is fetched over HTTPS as a raw file (GitHub `raw.githubusercontent.com`, GitLab `/-/raw/`, Gitea/Forgejo/Bitbucket `/raw/`); no clone, no git binary. Does not serve `name:` refs: use a directory source on a clone for that. |
+| Hub | endpoint (default `https://artifacthub.io`), type `artifact` (default) or `tekton` | Serves `resolver: hub` refs of the same type, with the resolver's defaults (`tekton-catalog-tasks` / `-pipelines` catalogs, `x.y` → `x.y.0` on Artifact Hub). |
+| OCI registry | registry host (+ optional repo prefix) | Serves `resolver: bundles` refs whose image matches. Manifest (or the first of an index) → layer annotated `dev.tekton.image.kind`/`name` → tar or raw (JSON) content. Anonymous, Bearer-token handshake, or `auths` from the docker config file (no credential helpers). |
 
 **Scope.** Each source is stored either:
 - **Global** (application level, applies to all projects), or
@@ -296,13 +296,14 @@ Ignore patterns have the same two scopes.
 **Network behaviour.** Once a remote source is registered, fetching for refs that match it is
 automatic (background `Task.Backgroundable`, results cached). The plugin never contacts a host
 that is not a registered source. Global kill switch "Offline mode" in application settings.
-Respects IDE proxy settings. Private git: IDE git credential helpers when the Git plugin is
-present, else anonymous. Bundles: anonymous or docker config auth.
+Respects IDE proxy settings. Git and hub fetches are anonymous (public repositories only for
+now). Bundles: anonymous or docker config auth.
 
-**Cache.** `PathManager.getSystemPath()/tekton-viewer/cache/<source-id>/…`, shared across
-projects, outside the project tree. Immutable targets (git commit SHA, versioned hub task,
-bundle by digest) are cached permanently; mutable ones (branch, tag, `latest`) are refreshed on
-project open and via the graph's refresh button.
+**Cache.** `PathManager.getSystemPath()/tekton-viewer/cache/<hash of the ref>/<name>.yaml`,
+shared across projects, outside the project tree. Immutable targets (git commit SHA, versioned
+hub task, bundle by digest) are cached permanently; mutable ones (branch, tag, `latest`) are
+used at once and refetched once per IDE session, and again via the graph's Refresh button.
+Failures are remembered until Refresh. Settings changes rescan and re-resolve.
 
 ### 6.2 Resolution order
 
@@ -317,8 +318,8 @@ For a `taskRef` / `pipelineRef` / StepAction `ref`:
 4. **Project sources**, in configured order.
 5. **Global sources**, in configured order.
 
-First match wins. If more than one source matches, the graph node tooltip lists the shadowed
-candidates (no warning).
+First match wins; shadowed candidates in later sources are not reported. Directory sources
+pick among same-named copies by version as below.
 
 **Several resources with the same name in the project index** (e.g. Konflux keeps
 `task/<name>/<version>/` copies side by side) are told apart by version:
@@ -349,24 +350,31 @@ skipped.
 
 ### 6.3 Unresolved-reference inspection and actions
 
-Inspection `TektonUnresolvedReference` (default severity: WARNING for resolver refs, ERROR for
-plain local `name:` refs that are not found anywhere).
+Reported as TKN-S001 by the references inspection: WARNING for resolver refs (no source serves
+it, or fetching failed, with the reason), ERROR for plain local `name:` refs not found in the
+project or in directory sources. Refs that are being fetched or scanned, or match an ignore
+pattern, are not reported. Resolver refs a source does not serve but which the user never asked
+about (no source at all and not ignored) are reported once as "no task source serves …".
 
-Actions (Alt+Enter on the warning, and context menu on the graph node). They change only plugin
-settings, never the YAML:
+Actions (Alt+Enter on the warning). They change only plugin settings, never the YAML:
 
 - **Add task source…** — opens the source dialog **prefilled from the ref**: git URL from a
   `resolver: git` ref, hub endpoint for `resolver: hub`, registry from a bundle image, or a
   directory chooser for plain `name:` refs. User picks scope (Global / Project). On OK the
   source is saved, the ref resolves, and every other ref the source can serve resolves too.
 - **Ignore…** — adds an ignore pattern (this exact ref, or e.g. all `resolver: cluster`) at
-  Global or Project scope. It does not insert `# noinspection` comments.
+  Global or Project scope. It does not insert `# noinspection` comments. Patterns are globs
+  (`*`) matched against `task/<name>`, `pipeline/<name>`, `clustertask/<name>`,
+  `git/<pathInRepo>`, `hub/<name>`, `bundles/<name>`, `cluster/<name>`, `http/<url>`.
+
+ClusterTask refs only get *Ignore*. The graph node shows the reason in its tooltip
+(resolving…, ignored, no source, fetch error) and the file a resolved ref came from.
 
 `resolver: cluster` and `resolver: http` have no matching source type yet; only a local
 directory or git source containing a same-named Task, or *Ignore*, applies.
 
-**To verify before implementing:** current status of Tekton Hub vs Artifact Hub API for the
-`hub` resolver (Tekton Hub was deprecated in favor of Artifact Hub).
+Tekton Hub is deprecated; the hub resolver defaults to Artifact Hub (`type: artifact`), which is
+also this plugin's default hub source.
 
 ## 7. Analysis rules
 
@@ -629,11 +637,12 @@ Application level:
 - Task sources (ordered list, §6.1), used by all projects after project sources.
 - Ignore patterns for unresolved refs.
 - Path to `kustomize` (or use `kubectl kustomize`); timeout.
-- Cache location (default: IDE system dir; must be outside any project); *Clear cache* button.
+- Cache in the IDE system dir (not configurable); *Clear cache* button.
 - Offline mode (disables all fetching; cached content still used).
 
-One settings page with two tabs (Project / Global), each listing sources with add / edit /
-remove / reorder and a per-source *Test connection*.
+One settings page, *Tools | Tekton Task Sources*, with two tabs (Project / Global), each listing
+sources with add / edit / remove / reorder and an ignore-pattern box. No *Test connection*: an
+Add source on a real ref resolves (or reports the fetch error) right away.
 
 Rule severities: native inspection profile (no custom UI).
 
@@ -653,13 +662,17 @@ Rule severities: native inspection profile (no custom UI).
   edge-extraction tests (one edge per `$(...)` reference, port states),
   property tests for the `$(...)` parser.
 - `plugin`: `BasePlatformTestCase` highlighting tests (`<warning descr=...>` markup), tests that
-  no inspection exposes a fix, kustomize tests with a pinned `kustomize` version in CI (skip if
+  only unresolved refs get (settings-only) fixes, kustomize tests with a pinned `kustomize` version in CI (skip if
   absent), source-mapping tests for prefix/suffix, patches and nested overlays.
 - Corpus test (`StressTest`, run with `TEKTON_STRESS_DIR=<dir> ./gradlew test --rerun --tests '*StressTest*'`;
   report in `build/stress/`): loads, lints, lays out and paints every file. Corpora:
   `tektoncd/pipeline` `examples/` (all valid by definition, so any non-weak finding outside
   `no-ci/` is a false positive) and `tektoncd/catalog` (old, mostly v1beta1; its remaining
-  errors were checked by hand and are real bugs in samples, or refs without a version).
+  errors were checked by hand and are real bugs in samples, or refs without a version). With no
+  task sources configured, `resolver:` refs report S001 "No task source serves …"; that is
+  expected, not a false positive.
+- Task sources: pure tests for ref parsing, URLs and the OCI flow against a fake HTTP client;
+  `LiveFetchTest` hits GitHub, Artifact Hub and ghcr.io when `TEKTON_LIVE=1`.
 - v1beta1 ↔ v1 fixtures for the same pipeline must yield the same findings (except TKN-S019).
 - CI: Plugin Verifier against 2025.1 and latest release/EAP.
 
@@ -667,7 +680,7 @@ Rule severities: native inspection profile (no custom UI).
 
 1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph view with navigation, structure view.
 2. **M2 — Static lint** *(done)*: `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
-3. **M3 — Resolution:** task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
+3. **M3 — Resolution** *(done)*: task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
 4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
 5. **M5 — Best practices:** TKN-B rules.
 6. **M6 — Extended kinds:** StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4).
@@ -682,7 +695,7 @@ Rule severities: native inspection profile (no custom UI).
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
 | Form factor | IntelliJ plugin, Kotlin, 2025.1+ |
-| Interaction | Read-only: visualization + linting; no quick fixes / completion / edits |
+| Interaction | Read-only: visualization + linting; no completion / YAML edits; the only quick fixes (Add source, Ignore) change plugin settings |
 | View | Custom-painted Swing graph, in-house layered layout, no libraries/web |
 | Structure view | Tekton-aware Structure view / File Structure popup (§8.3) alongside the graph |
 | Parameter flow | Ports on nodes (params in, results out), one edge per `$(...)` reference; sources/sinks as view toggles; default on: pipeline params, literal values; off: pipeline results, workspaces, collapse (never automatic). Toggles persisted per project, last-used becomes the default |
@@ -690,6 +703,7 @@ Rule severities: native inspection profile (no custom UI).
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI), global or project scope |
+| Git sources | Raw-file fetch over HTTPS, no clone: one file per ref, no git binary or credentials; name refs need a directory source |
 | `cluster` / `http` resolvers | Only via same-named Task in a dir/git source, else ignorable |
 | Tekton API | v1 + v1beta1 (deprecated warning) |
 | Extra kinds | StepActions, Pipelines-in-Pipelines, Triggers, custom tasks |

@@ -6,6 +6,7 @@ import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiFile
 import com.laamella.tekton.analysis.GraphBuilder
 import com.laamella.tekton.analysis.PipelineGraph
+import com.laamella.tekton.ide.sources.TektonSources
 import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.loader.TektonResourceIndex
 import com.laamella.tekton.model.*
@@ -16,17 +17,24 @@ object TektonModel {
     private val PIPELINE_KINDS = listOf("Pipeline")
 
     /**
-     * Resolution order for M1: same file, then the project index (design §6.2, first two steps).
+     * Resolution order (design §6.2): same file, the project index, then the task sources.
      * Among resources sharing a name, [Versions.pick] decides.
      */
     fun resolver(project: Project, context: PsiFile?): TaskResolver {
         val local = (context as? YAMLFile)?.let { f -> TaskResolver.of(PsiLoader.load(f).map { it.resource }) } ?: TaskResolver.NONE
-        return TaskResolver { ref, wantPipeline ->
-            local.resolve(ref, wantPipeline) ?: Versions.pick(
-                TektonResourceIndex.findAll(project, if (wantPipeline) PIPELINE_KINDS else listOf(ref.kind ?: "Task"), ref.name),
-                ref.version,
-                context?.virtualFile?.url,
-            )
+        val sources = TektonSources.getInstance(project)
+        fun inProject(ref: Ref.Local, wantPipeline: Boolean) = local.resolve(ref, wantPipeline) ?: Versions.pick(
+            TektonResourceIndex.findAll(project, if (wantPipeline) PIPELINE_KINDS else listOf(ref.kind ?: "Task"), ref.name),
+            ref.version,
+            context?.virtualFile?.url,
+        )
+        fun lookup(ref: Ref, wantPipeline: Boolean): TektonSources.Lookup = when (ref) {
+            is Ref.Local -> inProject(ref, wantPipeline)?.let { TektonSources.Lookup(it, null) } ?: sources.resolveLocal(ref, wantPipeline)
+            is Ref.Resolver -> sources.resolveRemote(ref, wantPipeline)
+        }
+        return object : TaskResolver {
+            override fun resolve(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).resource
+            override fun whyNot(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).why
         }
     }
 

@@ -1,0 +1,93 @@
+package com.laamella.tekton.ide.sources
+
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.laamella.tekton.ide.TektonModel
+import com.laamella.tekton.model.Ref
+import com.laamella.tekton.model.SourceRef
+import com.laamella.tekton.model.Unresolved
+import com.laamella.tekton.sources.Source
+import com.laamella.tekton.sources.SourceType
+import java.nio.file.Files
+
+class TektonSourcesTest : BasePlatformTestCase() {
+    override fun tearDown() {
+        try {
+            ProjectSourcesSettings.getInstance(project).update(emptyList(), emptyList())
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    private fun waitUntil(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!cond()) {
+            check(System.currentTimeMillis() < end) { "Timed out waiting for $what" }
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            Thread.sleep(20)
+        }
+    }
+
+    fun testDirectorySourceResolvesByNameAndVersion() {
+        val root = Files.createTempDirectory("tasks")
+        for (v in listOf("0.1", "0.2")) {
+            Files.createDirectories(root.resolve("task/clone/$v")).resolve("clone.yaml").let {
+                Files.writeString(it, """
+                    apiVersion: tekton.dev/v1
+                    kind: Task
+                    metadata:
+                      name: clone
+                      labels:
+                        app.kubernetes.io/version: "$v"
+                    spec:
+                      steps: []
+                """.trimIndent())
+            }
+        }
+        ProjectSourcesSettings.getInstance(project).update(listOf(Source(SourceType.DIR, root.toString())), emptyList())
+        val sources = TektonSources.getInstance(project)
+        sources.refresh()
+        val ref = Ref.Local("clone", null, SourceRef.NONE)
+        assertEquals(Unresolved.Pending, sources.resolveLocal(ref, false).why)
+        waitUntil("scan") { sources.resolveLocal(ref, false).resource != null }
+        assertEquals("0.2", sources.resolveLocal(ref, false).resource?.version)
+        assertEquals("0.1", sources.resolveLocal(Ref.Local("clone", null, SourceRef.NONE, "0.1"), false).resource?.version)
+        assertNull(sources.resolveLocal(Ref.Local("other", null, SourceRef.NONE), false).why)
+
+        // The model's resolver falls back to the directory source for a pipeline in the project.
+        val file = myFixture.configureByText("p.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: c
+                  taskRef:
+                    name: clone
+        """.trimIndent())
+        val resolver = TektonModel.resolver(project, file)
+        assertNotNull(resolver.resolve(ref, false))
+    }
+
+    fun testBundleLayersAreJson() {
+        // OCI bundle layers hold the resource as JSON, which the YAML loader reads as flow mappings.
+        val f = myFixture.configureByText("b.yaml",
+            """{"apiVersion":"tekton.dev/v1beta1","kind":"Task","metadata":{"name":"git-clone"},"spec":{"params":[{"name":"url"}],"steps":[{"name":"s","image":"alpine"}]}}""")
+        val task = com.laamella.tekton.loader.PsiLoader.load(f as org.jetbrains.yaml.psi.YAMLFile).single().resource as com.laamella.tekton.model.Task
+        assertEquals("git-clone", task.name)
+        assertEquals(listOf("url"), task.params.map { it.name })
+        assertEquals(1, task.steps.size)
+    }
+
+    fun testIgnoreAndNoSource() {
+        ProjectSourcesSettings.getInstance(project).update(emptyList(), listOf("cluster/*", "task/legacy"))
+        val sources = TektonSources.getInstance(project)
+        val cluster = Ref.Resolver("cluster", listOf(com.laamella.tekton.model.ParamValue("name",
+            com.laamella.tekton.model.Value.Str("x", SourceRef.NONE), SourceRef.NONE)), SourceRef.NONE)
+        assertEquals(Unresolved.Ignored, sources.resolveRemote(cluster, false).why)
+        assertEquals(Unresolved.Ignored, sources.resolveLocal(Ref.Local("legacy", null, SourceRef.NONE), false).why)
+        val hub = Ref.Resolver("hub", emptyList(), SourceRef.NONE)
+        assertEquals(Unresolved.NoSource, sources.resolveRemote(hub, false).why)
+    }
+}

@@ -415,6 +415,47 @@ class LintTest : BasePlatformTestCase() {
         assertEquals(listOf("Pipeline result 'commit' has no value"), fs.of("TKN-S013"))
     }
 
+    fun testUnresolvedRefStates() {
+        val f = myFixture.configureByText("u.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: a
+                  taskRef:
+                    resolver: hub
+                    params:
+                      - name: name
+                        value: git-clone
+                - name: b
+                  taskRef:
+                    name: local-missing
+        """.trimIndent()) as YAMLFile
+        val rs = PsiLoader.load(f).map { it.resource }
+        fun run(why: com.laamella.tekton.model.Unresolved?): List<Finding> {
+            val resolver = object : TaskResolver {
+                override fun resolve(ref: com.laamella.tekton.model.Ref, wantPipeline: Boolean) = null
+                override fun whyNot(ref: com.laamella.tekton.model.Ref, wantPipeline: Boolean) = why
+            }
+            return Lint.check(rs, LintContext(resolver)).filter { it.ruleId == "TKN-S001" }
+        }
+        assertEquals(emptyList<Finding>(), run(com.laamella.tekton.model.Unresolved.Pending))
+        assertEquals(emptyList<Finding>(), run(com.laamella.tekton.model.Unresolved.Ignored))
+        val failed = run(com.laamella.tekton.model.Unresolved.Failed("boom")).map { it.message }
+        assertEquals(2, failed.size)
+        assertTrue(failed.all { it.endsWith(": boom") })
+        assertTrue(failed[0].startsWith("Cannot resolve hub"))
+        assertEquals("Task 'local-missing': boom", failed[1])
+        val none = run(com.laamella.tekton.model.Unresolved.NoSource)
+        assertTrue(none[0].message.startsWith("No task source serves"))
+        assertTrue(none.all { it.unresolved != null })
+        val plain = run(null)
+        assertEquals(1, plain.size) // resolver refs without a reason stay quiet; the by-name ref is reported
+        assertTrue(plain[0].message.contains("not found in the project or task sources"))
+    }
+
     private fun VarRefs_nearMisses(s: String) = com.laamella.tekton.model.VarRefs.nearMisses(s, isScript = true).map { it.message }
 
     fun testNearMissesInScriptsAndParams() {

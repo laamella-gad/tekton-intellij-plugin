@@ -68,7 +68,7 @@ object TektonNavigation {
                 val pt = pipeline?.allTasks?.firstOrNull { it.name == ref.task } ?: return null
                 val t = when (val tg = pt.target) {
                     is TaskTarget.InlineTask -> tg.spec
-                    is TaskTarget.TaskByRef -> (tg.ref as? Ref.Local)?.let { resolver.resolve(it, false) } as? Task
+                    is TaskTarget.TaskByRef -> resolver.resolve(tg.ref, false) as? Task
                     else -> null
                 }
                 t?.results?.firstOrNull { it.name == ref.result }?.nameSource ?: pt.nameSource
