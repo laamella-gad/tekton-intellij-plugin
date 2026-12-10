@@ -8,6 +8,9 @@
             <li>Tekton tool window: tasks, run order, parameter and result flow, when-guards and workspaces.</li>
             <li>Click a port to trace where a value comes from and where it goes; Ctrl+Click navigates to the YAML.</li>
             <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
+            <li>Inspections for unresolved references, param and workspace mismatches, pipeline structure,
+            deprecated API and malformed <code>$(...)</code> references.</li>
+            <li>Ctrl+Click on task refs, <code>runAfter</code> entries and <code>$(...)</code> references.</li>
         </ul>
         <p>This is a community plugin. It is not affiliated with or endorsed by the Tekton project or the
         Continuous Delivery Foundation.</p>
@@ -23,5 +26,21 @@
                               factoryClass="com.laamella.tekton.ide.structure.TektonStructureViewProvider"/>
         <codeInsight.lineMarkerProvider language="yaml"
                                         implementationClass="com.laamella.tekton.ide.graph.ShowGraphLineMarkerProvider"/>
+        <localInspection language="yaml" shortName="TektonReferences" displayName="Unresolved or invalid references" groupName="Tekton"
+                         enabledByDefault="true" level="ERROR"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonReferencesInspection"/>
+        <localInspection language="yaml" shortName="TektonParamsWorkspaces" displayName="Params and workspaces" groupName="Tekton"
+                         enabledByDefault="true" level="ERROR"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonParamsWorkspacesInspection"/>
+        <localInspection language="yaml" shortName="TektonPipelineStructure" displayName="Pipeline structure" groupName="Tekton"
+                         enabledByDefault="true" level="ERROR"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonPipelineStructureInspection"/>
+        <localInspection language="yaml" shortName="TektonDeprecatedApi" displayName="Deprecated API" groupName="Tekton"
+                         enabledByDefault="true" level="WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonDeprecatedApiInspection"/>
+        <localInspection language="yaml" shortName="TektonVariableSyntax" displayName="Malformed variable references" groupName="Tekton"
+                         enabledByDefault="true" level="WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonVariableSyntaxInspection"/>
+        <gotoDeclarationHandler implementation="com.laamella.tekton.ide.lint.TektonGotoDeclarationHandler"/>
     </extensions>
 </idea-plugin>

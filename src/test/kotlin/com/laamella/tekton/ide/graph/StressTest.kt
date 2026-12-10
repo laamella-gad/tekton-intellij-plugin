@@ -6,6 +6,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.laamella.tekton.analysis.PortState
 import com.laamella.tekton.analysis.ViewOptions
 import com.laamella.tekton.ide.TektonModel
+import com.laamella.tekton.ide.lint.TektonLint
 import com.laamella.tekton.ide.structure.TektonStructureViewProvider
 import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.model.Pipeline
@@ -29,6 +30,8 @@ class StressTest : BasePlatformTestCase() {
         val report = StringBuilder()
         val failures = ArrayList<String>()
         var graphs = 0
+        val lint = StringBuilder()
+        val ruleCounts = java.util.TreeMap<String, Int>()
         for ((i, f) in psi.withIndex()) {
             f ?: continue
             val rel = files[i].relativeTo(dir).path
@@ -39,6 +42,14 @@ class StressTest : BasePlatformTestCase() {
                     walk(m.root); m.dispose()
                 }
             } catch (t: Throwable) { failures += "$rel structure: $t" }
+            try {
+                val text = f.text
+                for (fd in TektonLint.findings(f)) {
+                    ruleCounts.merge("${fd.ruleId} ${fd.severity}", 1, Int::plus)
+                    val line = text.substring(0, fd.source.startOffset.coerceAtMost(text.length)).count { it == '\n' } + 1
+                    lint.append("$rel:$line ${fd.ruleId} ${fd.severity} ${fd.message}${fd.refText?.let { " [$it]" } ?: ""}\n")
+                }
+            } catch (t: Throwable) { failures += "$rel lint: $t\n    " + t.stackTrace.filter { "laamella" in it.className }.take(4).joinToString("\n    ") }
             val resources = try { PsiLoader.load(f).map { it.resource } } catch (t: Throwable) { failures += "$rel load: $t"; continue }
             for (r in resources) {
                 if (r !is Pipeline && r !is PipelineRun) continue
@@ -75,6 +86,7 @@ class StressTest : BasePlatformTestCase() {
         }
         report.append("\nfiles=${files.size} graphs=$graphs failures=${failures.size}\n").append(failures.joinToString("\n"))
         File(out, "report.txt").writeText(report.toString())
+        File(out, "lint.txt").writeText(ruleCounts.entries.joinToString("\n", postfix = "\n\n") { "${it.key}: ${it.value}" } + lint)
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 }

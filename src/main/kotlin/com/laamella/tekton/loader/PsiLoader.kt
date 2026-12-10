@@ -58,7 +58,7 @@ object PsiLoader {
             return when (kind) {
                 "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc).copy(version = version)
                 "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version, annotations = annotations(meta))
-                "PipelineResource" -> OtherResource(api, kind, name, src(top), nameSrc, pipelineResources = listOf(src(top)))
+                "PipelineResource" -> OtherResource(api, kind, name, src(top), nameSrc, pipelineResources = listOf(nameSrc))
                 "PipelineRun" -> PipelineRun(
                     api, kind, name,
                     pipelineRef = spec?.map("pipelineRef")?.let { ref(it) },

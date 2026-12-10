@@ -1,0 +1,313 @@
+package com.laamella.tekton.analysis
+
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.laamella.tekton.ide.lint.TektonNavigation
+import com.laamella.tekton.ide.lint.TektonReferencesInspection
+import com.laamella.tekton.ide.lint.TektonParamsWorkspacesInspection
+import com.laamella.tekton.ide.lint.TektonPipelineStructureInspection
+import com.laamella.tekton.ide.lint.TektonDeprecatedApiInspection
+import com.laamella.tekton.ide.lint.TektonVariableSyntaxInspection
+import com.laamella.tekton.loader.PsiLoader
+import com.laamella.tekton.model.TaskResolver
+import com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.yaml.psi.YAMLFile
+import org.jetbrains.yaml.psi.YAMLScalar
+
+class LintTest : BasePlatformTestCase() {
+    private fun lint(yaml: String): List<Finding> {
+        val f = myFixture.configureByText("t.yaml", yaml.trimIndent()) as YAMLFile
+        val rs = PsiLoader.load(f).map { it.resource }
+        return Lint.check(rs, LintContext(TaskResolver.of(rs)))
+    }
+
+    private fun List<Finding>.ids() = map { it.ruleId }.toSet()
+    private fun List<Finding>.of(id: String) = filter { it.ruleId == id }.map { it.message }
+
+    private val task = """
+        apiVersion: tekton.dev/v1
+        kind: Task
+        metadata:
+          name: build
+        spec:
+          params:
+            - name: url
+            - name: flags
+              type: array
+              default: []
+          workspaces:
+            - name: src
+          results:
+            - name: digest
+            - name: unused
+          steps:
+            - image: alpine
+              script: echo $(params.url) $(params.nope) > $(results.digest.path); ls $(workspaces.other.path)
+        ---
+    """.trimIndent()
+
+    fun testCleanPipelineHasNoFindings() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              params:
+                - name: x
+              results:
+                - name: r
+              steps:
+                - image: alpine
+                  script: echo $(params.x) > $(results.r.path)
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              params:
+                - name: x
+              workspaces:
+                - name: ws
+              tasks:
+                - name: a
+                  taskRef:
+                    name: t
+                  params:
+                    - name: x
+                      value: $(params.x)
+                - name: b
+                  runAfter: [a]
+                  workspaces:
+                    - name: ws
+                  taskSpec:
+                    workspaces:
+                      - name: ws
+                    steps:
+                      - image: alpine
+                        script: echo $(tasks.a.results.r) $(params.x) $(workspaces.ws.path)
+              finally:
+                - name: f
+                  taskSpec:
+                    steps:
+                      - image: alpine
+                        script: echo $(tasks.a.status)
+              results:
+                - name: out
+                  value: $(tasks.a.results.r)
+        """)
+        assertEquals(emptyList<Finding>(), fs)
+    }
+
+    fun testTaskScope() {
+        val fs = lint(task + "\n")
+        assertEquals(listOf("Param 'nope' is not declared"), fs.of("TKN-S005"))
+        assertEquals(listOf("Workspace 'other' is not declared"), fs.of("TKN-S020"))
+        assertEquals(listOf("Result 'unused' is never written"), fs.of("TKN-S014"))
+        assertEquals("$(params.nope)", fs.first { it.ruleId == "TKN-S005" }.refText)
+    }
+
+    fun testPipelineRules() {
+        val fs = lint(task + "\n" + """
+            apiVersion: tekton.dev/v1beta1
+            kind: Pipeline
+            metadata:
+              name: Bad_Name
+            spec:
+              params:
+                - name: url
+                - name: url
+                - name: idle
+              workspaces:
+                - name: shared
+              tasks:
+                - name: a
+                  taskRef:
+                    name: build
+                  params:
+                    - name: flags
+                      value: notAnArray
+                    - name: extra
+                      value: x
+                  workspaces:
+                    - name: src
+                      workspace: nowhere
+                - name: b
+                  runAfter: [c, ghost, fin]
+                  taskRef:
+                    name: missing-task
+                  params:
+                    - name: v
+                      value: $(tasks.a.results.nope) $(tasks.fin.results.x) $(tasks.a.status) $(params.undeclared)
+                  when:
+                    - input: x
+                      operator: equals
+                      values: []
+                - name: c
+                  runAfter: [b]
+                  taskRef:
+                    name: build
+                    kind: ClusterTask
+                  taskSpec:
+                    steps:
+                      - image: alpine
+                  matrix:
+                    params:
+                      - name: url
+                        value: single
+                  params:
+                    - name: url
+                      value: $(params.url)
+                - name: Upper
+                  taskSpec:
+                    steps:
+                      - image: alpine
+              finally:
+                - name: fin
+                  runAfter: [a]
+                  taskSpec:
+                    results:
+                      - name: x
+                        value: done
+                    steps:
+                      - image: alpine
+              results:
+                - name: literal
+                  value: hello
+        """)
+        val ids = fs.ids()
+        for (id in listOf("TKN-S001", "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S005", "TKN-S006", "TKN-S007",
+            "TKN-S008", "TKN-S009", "TKN-S010", "TKN-S011", "TKN-S012", "TKN-S013", "TKN-S014", "TKN-S016",
+            "TKN-S017", "TKN-S019")) assertTrue("$id missing in $fs", id in ids)
+        assertTrue(fs.of("TKN-S007").containsAll(listOf("Task 'build' has no result 'nope'",
+            "Results of finally task 'fin' can only be used in pipeline results", "Task status is only available in finally tasks")))
+        assertTrue(fs.of("TKN-S008").containsAll(listOf("No pipeline task 'ghost'", "Cannot run after finally task 'fin'",
+            "Finally tasks cannot use runAfter")))
+        assertTrue(fs.of("TKN-S009").any { it.startsWith("Tasks form a cycle") })
+        assertTrue(fs.of("TKN-S014").contains("Pipeline param 'idle' is never used"))
+        assertTrue(fs.of("TKN-S014").contains("Pipeline workspace 'shared' is never used"))
+        assertTrue(fs.of("TKN-S006").contains("No pipeline workspace 'nowhere'"))
+        assertTrue(fs.of("TKN-S004").contains("Param 'flags' is array but gets string"))
+    }
+
+    fun testPipelineRunAndTimeouts() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              generateName: run-
+            spec:
+              timeouts:
+                pipeline: 1h
+                tasks: 50m
+                finally: 20m
+              pipelineSpec:
+                params:
+                  - name: required
+                workspaces:
+                  - name: ws
+                tasks:
+                  - name: a
+                    params:
+                      - name: x
+                        value: $(params.required)
+                    workspaces:
+                      - name: ws
+                    taskSpec:
+                      params:
+                        - name: x
+                      workspaces:
+                        - name: ws
+                      steps:
+                        - image: alpine
+                          script: echo $(params.x) $(workspaces.ws.path)
+        """)
+        assertEquals(setOf("TKN-S015", "TKN-S018"), fs.ids())
+        assertEquals(2, fs.of("TKN-S015").size)
+        assertEquals(0.0, Lint.parseDuration("0"))
+        assertEquals(5400.0, Lint.parseDuration("1h30m"))
+        assertNull(Lint.parseDuration("1 hour"))
+    }
+
+    fun testNearMissesInScriptsAndParams() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              params:
+                - name: url
+              steps:
+                - image: alpine
+                  args: ["${'$'}url", "{{params.url}}"]
+                  script: echo ${'$'}url ${'$'}{params.url} $(param.url) $((params.url))
+        """)
+        val msgs = fs.filter { it.ruleId == "TKN-S028" }
+        assertEquals(listOf("\$url", "{{params.url}}", "\${params.url}", "$(param.url)", "$((params.url))"), msgs.map { it.refText })
+        assertEquals(Severity.WEAK, msgs.first { it.refText == "\$url" }.severity)
+    }
+
+    fun testInspectionsHighlight() {
+        myFixture.enableInspections(TektonReferencesInspection(), TektonParamsWorkspacesInspection(),
+            TektonPipelineStructureInspection(), TektonDeprecatedApiInspection(), TektonVariableSyntaxInspection())
+        myFixture.configureByText("h.yaml", """
+            apiVersion: tekton.dev/v1beta1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              steps:
+                - image: alpine
+                  script: echo $(params.nope)
+        """.trimIndent())
+        val infos = myFixture.doHighlighting()
+        val s005 = infos.first { it.description?.contains("[S005]") == true }
+        assertEquals("$(params.nope)", myFixture.file.text.substring(s005.startOffset, s005.endOffset))
+        assertTrue(infos.any { it.description?.contains("[S019]") == true })
+    }
+
+    fun testGotoDeclaration() {
+        val f = myFixture.configureByText("g.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              results:
+                - name: r
+              steps:
+                - image: alpine
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              params:
+                - name: x
+              tasks:
+                - name: a
+                  taskRef:
+                    name: t
+                - name: b
+                  runAfter: [a]
+                  params:
+                    - name: v
+                      value: $(tasks.a.results.r) $(params.x)
+                  taskRef:
+                    name: t
+        """.trimIndent()) as YAMLFile
+        val text = f.text
+        fun goto(needle: String, at: Int = 1): String? {
+            val off = text.indexOf(needle) + at
+            val scalar = PsiTreeUtil.getParentOfType(f.findElementAt(off), YAMLScalar::class.java, false)!!
+            val src = TektonNavigation.target(f, scalar, off) ?: return null
+            return text.substring(src.startOffset, src.endOffset) + "@" + text.substring(0, src.startOffset).count { it == '\n' }
+        }
+        assertEquals("t@3", goto("    name: t", 10))
+        assertEquals("a@18", goto("runAfter: [a]", 11))
+        assertEquals("r@6", goto("$(tasks.a.results.r)", 3))
+        assertEquals("x@16", goto("$(params.x)", 3))
+    }
+}

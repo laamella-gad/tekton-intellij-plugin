@@ -1,0 +1,411 @@
+package com.laamella.tekton.analysis
+
+import com.laamella.tekton.model.*
+
+enum class Severity { ERROR, WARNING, WEAK }
+
+/** One IDE inspection per category (design §7). */
+enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, SYNTAX }
+
+/**
+ * A rule violation at [source]. When [refText] is given, it is the exact text inside [source]
+ * to highlight (e.g. one `$(...)` in a long script).
+ */
+data class Finding(val ruleId: String, val severity: Severity, val message: String, val source: SourceRef, val refText: String? = null) {
+    val category: LintCategory get() = Lint.categoryOf(ruleId)
+}
+
+/**
+ * What the rules need from outside the linted resources: [resolver] for `taskRef`/`pipelineRef`,
+ * [pipelineOf] for the pipeline a PipelineRun runs (embedded, Pipelines-as-Code, or referenced),
+ * and [lenient], set for Pipelines-as-Code files, where by-name refs may be Hub tasks and Task
+ * params may be propagated from the pipeline that inlines them.
+ */
+class LintContext(
+    val resolver: TaskResolver = TaskResolver.NONE,
+    val pipelineOf: (PipelineRun) -> Pipeline? = { it.effectivePipelineSpec },
+    val lenient: Boolean = false,
+)
+
+/** Static definition lint, rules TKN-S001..S020 and S028 (design §7.1). PSI-free. */
+object Lint {
+    fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
+        "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
+        "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017" -> LintCategory.PARAMS_WORKSPACES
+        "TKN-S019" -> LintCategory.DEPRECATED
+        "TKN-S028" -> LintCategory.SYNTAX
+        else -> LintCategory.STRUCTURE
+    }
+
+    fun check(resources: List<TektonResource>, ctx: LintContext = LintContext()): List<Finding> {
+        val out = ArrayList<Finding>()
+        val checker = Checker(ctx, out)
+        resources.forEach(checker::resource)
+        return out.distinct()
+    }
+
+    private val LABEL = Regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+    private val SUBDOMAIN = Regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$")
+
+    fun isDnsLabel(s: String) = s.length <= 63 && LABEL.matches(s)
+    fun isDnsSubdomain(s: String) = s.length <= 253 && SUBDOMAIN.matches(s)
+
+    private val DURATION_PART = Regex("""(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)""")
+
+    /** Go `time.ParseDuration`, in seconds; null when malformed. */
+    fun parseDuration(s: String): Double? {
+        val t = s.trim()
+        if (t == "0") return 0.0
+        var pos = 0
+        var total = 0.0
+        while (pos < t.length) {
+            val m = DURATION_PART.matchAt(t, pos) ?: return null
+            val n = m.groupValues[1].toDouble()
+            total += n * when (m.groupValues[2]) {
+                "h" -> 3600.0; "m" -> 60.0; "s" -> 1.0; "ms" -> 1e-3; "us", "µs" -> 1e-6; else -> 1e-9
+            }
+            pos = m.range.last + 1
+        }
+        return if (pos == 0) null else total
+    }
+}
+
+private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
+    fun add(id: String, sev: Severity, msg: String, src: SourceRef, ref: String? = null) {
+        out += Finding(id, sev, msg, src, ref)
+    }
+
+    fun resource(r: TektonResource) {
+        if (r.apiVersion == "tekton.dev/v1beta1")
+            add("TKN-S019", Severity.WARNING, "tekton.dev/v1beta1 is deprecated; use tekton.dev/v1", r.nameSource)
+        if (r.kind == "ClusterTask")
+            add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", r.nameSource)
+        r.pipelineResources.forEach {
+            add("TKN-S019", Severity.WARNING, "PipelineResources were removed in Tekton v1", it)
+        }
+        if (r.name != "(unnamed)" && !Lint.isDnsSubdomain(r.name.removeSuffix("-")))
+            add("TKN-S011", Severity.ERROR, "'${r.name}' is not a valid Kubernetes name (lowercase letters, digits, '-' and '.')", r.nameSource)
+        when (r) {
+            is Task -> taskBody(r, emptySet(), emptySet(), standalone = true)
+            is Pipeline -> PipelineChecker(r).check()
+            is PipelineRun -> run(r)
+            is OtherResource -> {}
+        }
+    }
+
+    // ---- Task scope ----
+
+    /**
+     * Checks a Task's own scope. [extraParams]/[extraWs] are names an embedded spec receives from
+     * its pipeline without declaring them (propagation).
+     */
+    fun taskBody(t: Task, extraParams: Set<String>, extraWs: Set<String>, standalone: Boolean) {
+        dups(t.params.map { it.name to it.nameSource }, "param")
+        dups(t.workspaces.map { it.name to it.nameSource }, "workspace")
+        dups(t.results.map { it.name to it.nameSource }, "result")
+        val params = t.params.map { it.name }.toSet() + extraParams
+        val ws = t.workspaces.map { it.name }.toSet() + extraWs
+        // Pipelines-as-Code inlines standalone Tasks, so they receive pipeline params and workspaces.
+        val paramSeverity = if (ctx.lenient && standalone) Severity.WARNING else Severity.ERROR
+        for (text in t.texts) {
+            for (ref in VarRefs.find(text.text)) when (ref) {
+                is VarRef.Param -> if (ref.name !in params)
+                    add("TKN-S005", paramSeverity, "Param '${ref.name}' is not declared", text.source, ref.text)
+                is VarRef.Workspace -> if (ref.name !in ws)
+                    add("TKN-S020", paramSeverity, "Workspace '${ref.name}' is not declared", text.source, ref.text)
+                else -> {}
+            }
+            nearMisses(text, params)
+        }
+        for (r in t.results) {
+            if (r.hasValue) continue
+            val written = t.texts.any { it.text.contains("results.${r.name}.path") || it.text.contains("results/${r.name}") }
+            if (!written) add("TKN-S014", Severity.WEAK, "Result '${r.name}' is never written", r.nameSource)
+        }
+    }
+
+    fun nearMisses(text: Text, params: Set<String>) {
+        for (n in VarRefs.nearMisses(text.text, params, isScript = text.key == "script"))
+            add("TKN-S028", if (n.weak) Severity.WEAK else Severity.WARNING, n.message, text.source, n.text)
+    }
+
+    fun dups(items: List<Pair<String, SourceRef>>, what: String) {
+        items.groupBy { it.first }.filter { it.key.isNotEmpty() && it.value.size > 1 }.forEach { (name, all) ->
+            all.drop(1).forEach { add("TKN-S010", Severity.ERROR, "Duplicate $what '$name'", it.second) }
+        }
+    }
+
+    // ---- PipelineRun ----
+
+    fun run(r: PipelineRun) {
+        val p = ctx.pipelineOf(r)
+        val ref = r.pipelineRef as? Ref.Local
+        if (p == null && r.pipelineSpec == null && ref != null)
+            add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR, "Pipeline '${ref.name}' not found in the project", ref.source)
+        if (p != null) {
+            p.params.filter { it.default == null }.forEach {
+                add("TKN-S015", Severity.ERROR, "PipelineRun does not pass required param '${it.name}'", r.nameSource)
+            }
+            p.workspaces.filter { w -> !w.optional && r.workspaces.none { it.name == w.name } }.forEach {
+                add("TKN-S015", Severity.ERROR, "PipelineRun does not bind workspace '${it.name}'", r.nameSource)
+            }
+            r.workspaces.filter { b -> p.workspaces.none { it.name == b.name } }.forEach {
+                add("TKN-S015", Severity.WARNING, "Pipeline '${p.name}' declares no workspace '${it.name}'", it.nameSource)
+            }
+            if (r.pipelineSpec != null) PipelineChecker(p).check()
+        }
+        timeouts(r)
+    }
+
+    fun timeouts(r: PipelineRun) {
+        fun d(k: String): Double? = r.timeouts[k]?.let { t ->
+            Lint.parseDuration(t.text) ?: run {
+                add("TKN-S018", Severity.ERROR, "'${t.text}' is not a duration (e.g. 1h30m)", t.source); null
+            }
+        }
+        val pipe = d("pipeline")
+        val tasks = d("tasks")
+        val fin = d("finally")
+        if (pipe != null && pipe > 0 && (tasks ?: 0.0) + (fin ?: 0.0) > pipe) {
+            val at = r.timeouts["tasks"] ?: r.timeouts["finally"] ?: return
+            add("TKN-S018", Severity.ERROR, "timeouts: tasks + finally exceed the pipeline timeout", at.source)
+        }
+    }
+
+    // ---- Pipeline scope ----
+
+    inner class PipelineChecker(val p: Pipeline) {
+        val params = p.params.map { it.name }.toSet()
+        val ws = p.workspaces.map { it.name }.toSet()
+        val byName = p.allTasks.associateBy { it.name }
+        val finallyNames = p.finally.map { it.name }.toSet()
+        private val resolved = HashMap<String, TektonResource?>()
+
+        fun target(pt: PipelineTask): TektonResource? = resolved.getOrPut(pt.name) {
+            when (val t = pt.target) {
+                is TaskTarget.TaskByRef -> (t.ref as? Ref.Local)?.let { ctx.resolver.resolve(it, false) }
+                is TaskTarget.PipelineByRef -> (t.ref as? Ref.Local)?.let { ctx.resolver.resolve(it, true) }
+                is TaskTarget.InlineTask -> t.spec
+                is TaskTarget.InlinePipeline -> t.spec
+                else -> null
+            }
+        }
+
+        fun inlineTexts(pt: PipelineTask) = (pt.target as? TaskTarget.InlineTask)?.spec?.texts ?: emptyList()
+
+        fun check() {
+            dups(p.allTasks.map { it.name to it.nameSource }, "task")
+            dups(p.params.filter { !it.implicit }.map { it.name to it.nameSource }, "param")
+            dups(p.workspaces.map { it.name to it.nameSource }, "workspace")
+            p.allTasks.forEach(::task)
+            results()
+            cycles()
+            unused()
+        }
+
+        fun task(pt: PipelineTask) {
+            val isFinally = pt.name in finallyNames
+            if (pt.name.isNotEmpty() && !Lint.isDnsLabel(pt.name))
+                add("TKN-S011", Severity.ERROR, "Task name '${pt.name}' must be a DNS label (lowercase letters, digits and '-', max 63)", pt.nameSource)
+            if (pt.targetKeys.size != 1)
+                add("TKN-S012", Severity.ERROR, "A pipeline task needs exactly one of taskRef, taskSpec, pipelineRef, pipelineSpec" +
+                    (if (pt.targetKeys.isEmpty()) "" else " (has ${pt.targetKeys.joinToString()})"), pt.nameSource)
+            pt.pipelineResources.forEach { add("TKN-S019", Severity.WARNING, "PipelineResources were removed in Tekton v1", it) }
+            val ref = ((pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref) as? Ref.Local
+            if (ref?.kind == "ClusterTask")
+                add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", ref.source)
+            val target = target(pt)
+            if (ref != null && target == null) {
+                val wantPipeline = pt.target is TaskTarget.PipelineByRef
+                val what = if (wantPipeline) "Pipeline" else "Task"
+                val other = ref.version?.let { ctx.resolver.resolve(ref.copy(version = null), wantPipeline) }
+                add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR,
+                    if (other != null) "$what '${ref.name}' version ${ref.version} not found in the project"
+                    else "$what '${ref.name}' not found in the project", ref.source)
+            }
+            runAfter(pt, isFinally)
+            whens(pt)
+            matrix(pt)
+            val embedded = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
+            if (target is Task) paramsAndWorkspaces(pt, target, embedded)
+            pt.workspaces.forEach { b ->
+                if (b.workspace != null && b.workspace !in ws)
+                    add("TKN-S006", Severity.ERROR, "No pipeline workspace '${b.workspace}'", b.source)
+            }
+            for (text in pt.texts) {
+                for (r in VarRefs.find(text.text)) pipelineRef(r, text.source, pt, inResults = false)
+                nearMisses(text, params)
+            }
+            (pt.target as? TaskTarget.InlineTask)?.spec?.let { spec ->
+                val passed = pt.params.map { it.name } + (pt.matrix?.params ?: emptyList()).map { it.name } +
+                    (pt.matrix?.include ?: emptyList()).map { it.name }
+                taskBody(spec, params + passed, ws + pt.workspaces.map { it.name }, standalone = false)
+                for (text in spec.texts) for (r in VarRefs.find(text.text))
+                    if (r is VarRef.TaskResult || r is VarRef.TaskStatus) pipelineRef(r, text.source, pt, inResults = false)
+            }
+        }
+
+        fun runAfter(pt: PipelineTask, isFinally: Boolean) {
+            pt.runAfter.forEachIndexed { i, n ->
+                val src = pt.runAfterSources.getOrElse(i) { pt.nameSource }
+                when {
+                    isFinally -> add("TKN-S008", Severity.ERROR, "Finally tasks cannot use runAfter", src)
+                    n == pt.name -> add("TKN-S008", Severity.ERROR, "A task cannot run after itself", src)
+                    n in finallyNames -> add("TKN-S008", Severity.ERROR, "Cannot run after finally task '$n'", src)
+                    n !in byName -> add("TKN-S008", Severity.ERROR, "No pipeline task '$n'", src)
+                }
+            }
+        }
+
+        fun whens(pt: PipelineTask) {
+            for (w in pt.whenExprs) {
+                if (w.cel != null) {
+                    if (w.input.isNotEmpty() || w.operator.isNotEmpty() || w.values.isNotEmpty())
+                        add("TKN-S016", Severity.ERROR, "A when expression with cel cannot also have input, operator or values", w.source)
+                } else {
+                    val problems = listOfNotNull(
+                        "input is missing".takeIf { w.input.isEmpty() },
+                        "operator must be 'in' or 'notin'".takeIf { w.operator != "in" && w.operator != "notin" },
+                        "values must not be empty".takeIf { w.values.isEmpty() },
+                    )
+                    if (problems.isNotEmpty()) add("TKN-S016", Severity.ERROR, "Malformed when expression: ${problems.joinToString("; ")}", w.source)
+                }
+            }
+        }
+
+        fun matrix(pt: PipelineTask) {
+            val m = pt.matrix ?: return
+            val passed = pt.params.map { it.name }.toSet()
+            for (mp in m.params) {
+                if (mp.name in passed) add("TKN-S017", Severity.ERROR, "Param '${mp.name}' is in both params and matrix", mp.nameSource)
+                val v = mp.value
+                if (v is Value.Obj || (v is Value.Str && !v.text.contains("$(")))
+                    add("TKN-S017", Severity.ERROR, "Matrix param '${mp.name}' must be an array", mp.source)
+            }
+        }
+
+        fun paramsAndWorkspaces(pt: PipelineTask, t: Task, embedded: Boolean) {
+            val matrixParams = (pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList())
+            val supplied = (pt.params + matrixParams).map { it.name }.toSet() + (if (embedded) params else emptySet())
+            val what = if (embedded) "The task spec" else "Task '${t.name}'"
+            t.params.filter { it.default == null && it.name !in supplied }.forEach {
+                add("TKN-S002", Severity.ERROR, "$what requires param '${it.name}', which is not passed", pt.nameSource)
+            }
+            val declared = t.params.associateBy { it.name }
+            if (!embedded) (pt.params + matrixParams).filter { it.name !in declared }.forEach {
+                add("TKN-S003", Severity.WARNING, "$what declares no param '${it.name}'", it.nameSource)
+            }
+            for (pv in pt.params) {
+                val decl = declared[pv.name] ?: continue
+                val given = when (val v = pv.value) {
+                    is Value.Str -> if (v.text.contains("$(")) null else ParamType.STRING
+                    is Value.Arr -> ParamType.ARRAY
+                    is Value.Obj -> ParamType.OBJECT
+                }
+                if (given != null && given != decl.type)
+                    add("TKN-S004", Severity.ERROR, "Param '${pv.name}' is ${decl.type.name.lowercase()} but gets ${given.name.lowercase()}", pv.source)
+            }
+            val bound = pt.workspaces.map { it.name }.toSet()
+            t.workspaces.filter { !it.optional && it.name !in bound && !(embedded && it.name in ws) }.forEach {
+                add("TKN-S006", Severity.ERROR, "$what needs workspace '${it.name}', which is not bound", pt.nameSource)
+            }
+            if (!embedded) pt.workspaces.filter { b -> t.workspaces.none { it.name == b.name } }.forEach {
+                add("TKN-S006", Severity.WARNING, "$what declares no workspace '${it.name}'", it.nameSource)
+            }
+        }
+
+        /** A ref in pipeline scope: in a pipeline task ([from]) or a pipeline result. */
+        fun pipelineRef(r: VarRef, src: SourceRef, from: PipelineTask?, inResults: Boolean, resultRule: String = "TKN-S007") {
+            when (r) {
+                is VarRef.Param -> if (r.name !in params)
+                    add("TKN-S005", Severity.ERROR, "Pipeline param '${r.name}' is not declared", src, r.text)
+                is VarRef.Workspace -> if (r.name !in ws)
+                    add("TKN-S020", Severity.ERROR, "Pipeline workspace '${r.name}' is not declared", src, r.text)
+                is VarRef.TaskStatus -> {
+                    if (r.task != null && r.task !in byName)
+                        add("TKN-S007", Severity.ERROR, "No pipeline task '${r.task}'", src, r.text)
+                    else if (from != null && from.name !in finallyNames)
+                        add("TKN-S007", Severity.ERROR, "Task status is only available in finally tasks", src, r.text)
+                }
+                is VarRef.TaskResult -> taskResult(r, src, from, inResults, resultRule)
+                else -> {}
+            }
+        }
+
+        fun taskResult(r: VarRef.TaskResult, src: SourceRef, from: PipelineTask?, inResults: Boolean, rule: String) {
+            val target = byName[r.task] ?: return add(rule, Severity.ERROR, "No pipeline task '${r.task}'", src, r.text)
+            val toFinally = r.task in finallyNames
+            val viaFinally = r.text.startsWith("$(finally.")
+            when {
+                from != null && target === from -> return add(rule, Severity.ERROR, "A task cannot use its own result", src, r.text)
+                viaFinally && !(inResults && toFinally) ->
+                    return add(rule, Severity.ERROR, "\$(finally.…) refers to finally task results from pipeline results only", src, r.text)
+                toFinally && !inResults ->
+                    return add(rule, Severity.ERROR, "Results of finally task '${r.task}' can only be used in pipeline results", src, r.text)
+                toFinally && !viaFinally ->
+                    return add(rule, Severity.ERROR, "Use \$(finally.${r.task}.results.${r.result}) for a finally task", src, r.text)
+            }
+            when (val t = target(target)) {
+                is Task -> if (t.results.none { it.name == r.result })
+                    add(rule, Severity.ERROR, "Task '${t.name}' has no result '${r.result}'", src, r.text)
+                is Pipeline -> add(rule, Severity.ERROR, "Results of a task that runs a Pipeline cannot be referenced", src, r.text)
+                else -> {}
+            }
+        }
+
+        fun results() {
+            dups(p.results.map { it.name to it.source }, "result")
+            for (res in p.results) {
+                val strings = res.value.strings()
+                val refs = strings.flatMap { s -> VarRefs.find(s.text).map { s to it } }
+                if (refs.none { it.second is VarRef.TaskResult })
+                    add("TKN-S013", Severity.ERROR, "Pipeline result '${res.name}' must reference a task result", res.source)
+                for ((s, r) in refs) pipelineRef(r, s.source, null, inResults = true, resultRule = "TKN-S013")
+            }
+        }
+
+        /** Tasks a non-finally task depends on: runAfter and result refs. */
+        fun deps(pt: PipelineTask): Set<String> {
+            val texts = pt.texts + inlineTexts(pt)
+            val refs = texts.flatMap { VarRefs.find(it.text) }.filterIsInstance<VarRef.TaskResult>().map { it.task }
+            return (pt.runAfter + refs).filter { it != pt.name && it in byName && it !in finallyNames }.toSet()
+        }
+
+        fun cycles() {
+            val deps = p.tasks.associate { it.name to deps(it) }
+            val state = HashMap<String, Int>()
+            val stack = ArrayList<String>()
+            val inCycle = LinkedHashMap<String, List<String>>()
+            fun dfs(n: String) {
+                state[n] = 1; stack += n
+                for (d in deps[n] ?: emptySet()) when (state[d]) {
+                    null -> dfs(d)
+                    1 -> stack.subList(stack.indexOf(d), stack.size).toList().let { c -> c.forEach { inCycle.putIfAbsent(it, c) } }
+                }
+                stack.removeAt(stack.size - 1); state[n] = 2
+            }
+            p.tasks.forEach { if (state[it.name] == null) dfs(it.name) }
+            for ((name, cycle) in inCycle) {
+                val path = (cycle.reversed() + cycle.last()).joinToString(" → ")
+                add("TKN-S009", Severity.ERROR, "Tasks form a cycle: $path", byName[name]!!.nameSource)
+            }
+        }
+
+        fun unused() {
+            if (p.allTasks.any { it.target is TaskTarget.InlinePipeline }) return
+            val texts = p.allTasks.flatMap { it.texts + inlineTexts(it) }.map { it.text } +
+                p.results.flatMap { r -> r.value.strings().map { it.text } }
+            val refs = texts.flatMap { VarRefs.find(it) }
+            val usedParams = refs.filterIsInstance<VarRef.Param>().map { it.name }.toSet()
+            p.params.filter { !it.implicit && it.name !in usedParams }.forEach {
+                add("TKN-S014", Severity.WEAK, "Pipeline param '${it.name}' is never used", it.nameSource)
+            }
+            val usedWs = refs.filterIsInstance<VarRef.Workspace>().map { it.name }.toSet() +
+                p.allTasks.flatMap { pt -> pt.workspaces.mapNotNull { it.workspace } } +
+                p.allTasks.mapNotNull { (it.target as? TaskTarget.InlineTask)?.spec }.flatMap { s -> s.workspaces.map { it.name } }
+            p.workspaces.filter { it.name !in usedWs }.forEach {
+                add("TKN-S014", Severity.WEAK, "Pipeline workspace '${it.name}' is never used", it.nameSource)
+            }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+<html><body>
+Reports variable references that Tekton will not substitute: <code>$params.x</code>, <code>${params.x}</code>, <code>{{params.x}}</code>, spaces inside <code>$( )</code>, a missing <code>)</code>, a misspelled root such as <code>$(param.x)</code>, <code>$((params.x))</code>, and bare <code>$x</code> for a declared param outside a script (S028).
+<p>Rule ids match the Tekton plugin design (TKN-Sxxx). Suppress with a <code># noinspection TektonVariableSyntax</code> comment.</p>
+</body></html>
