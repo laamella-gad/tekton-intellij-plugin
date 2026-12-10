@@ -657,7 +657,7 @@ Rule severities: native inspection profile (no custom UI).
 ## 12. Milestones
 
 1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph tool window with navigation, structure view.
-2. **M2 — Static lint:** `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
+2. **M2 — Static lint** *(done)*: `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
 3. **M3 — Resolution:** task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
 4. **M4 — Kustomize:** renderer, source mapping, ExternalAnnotator, rendered view.
 5. **M5 — Best practices:** TKN-B rules.
