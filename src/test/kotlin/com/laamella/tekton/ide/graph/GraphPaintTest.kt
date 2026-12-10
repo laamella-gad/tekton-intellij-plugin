@@ -16,7 +16,7 @@ class GraphPaintTest : BasePlatformTestCase() {
 
     fun testPaintAllOptionCombinations() {
         val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
-        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().single()
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
         val g = TektonModel.graph(project, p, f)
         val c = GraphComponent(project)
         c.setGraph(g, keepSelection = false)

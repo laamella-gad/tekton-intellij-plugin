@@ -21,18 +21,18 @@ class GraphTest : BasePlatformTestCase() {
 
     private fun graph(): PipelineGraph {
         val (f, rs) = load()
-        val p = rs.filterIsInstance<Pipeline>().single()
+        val p = rs.filterIsInstance<Pipeline>().first()
         return TektonModel.graph(project, p, f)
     }
 
     fun testLoaderReadsAllResources() {
         val (_, rs) = load()
-        assertEquals(listOf("Task", "Task", "Pipeline", "PipelineRun"), rs.map { it.kind })
-        val p = rs.filterIsInstance<Pipeline>().single()
+        assertEquals(listOf("Task", "Task", "Pipeline", "PipelineRun", "PipelineRun", "Pipeline"), rs.map { it.kind })
+        val p = rs.filterIsInstance<Pipeline>().first()
         assertEquals(listOf("fetch", "build", "deploy", "scan"), p.tasks.map { it.name })
         assertEquals(listOf("notify"), p.finally.map { it.name })
         assertEquals(ParamType.ARRAY, rs.filterIsInstance<Task>().first { it.name == "build" }.params[1].type)
-        val run = rs.filterIsInstance<PipelineRun>().single()
+        val run = rs.filterIsInstance<PipelineRun>().first()
         assertEquals("build-and-deploy-", run.name)
     }
 
@@ -63,6 +63,26 @@ class GraphTest : BasePlatformTestCase() {
         assertTrue(deploy.isUnresolved)
         // A reference to a task that does not exist must not create a node.
         assertNull(g.node("missing-task"))
+    }
+
+    fun testPropagatedParamsAreNotUnknown() {
+        val (f, rs) = load()
+        val run = rs.filterIsInstance<PipelineRun>().single { it.name == "embedded" }
+        val g = TektonModel.graph(project, TektonModel.pipelineOf(project, run, f)!!, f)
+        val params = g.node(PARAMS) as PipelineParamsNode
+        assertEquals(PortState.BOUND, params.outputs.first { it.name == "propagated" }.state)
+        assertEquals("b", params.outputs.first { it.name == "propagated" }.literal)
+        val inline = g.node("inline") as TaskNode
+        assertEquals(PortState.BOUND, inline.inputs.single { it.name == "extra" }.state)
+    }
+
+    fun testPropagatedWorkspaces() {
+        val (f, rs) = load()
+        val p = rs.filterIsInstance<Pipeline>().single { it.name == "propagated-workspace" }
+        val g = TektonModel.graph(project, p, f)
+        val writer = g.node("writer") as TaskNode
+        assertEquals(PortState.BOUND, writer.workspaces.single().state)
+        assertTrue(g.edges.any { it.from == PortRef(WORKSPACES, "shared") && it.to == PortRef("writer", "shared") })
     }
 
     fun testStagesPutFinallyLast() {
@@ -106,7 +126,7 @@ class GraphTest : BasePlatformTestCase() {
         val tasks = TektonResourceIndex.find(project, listOf("Task"), "build")
         assertEquals("build", tasks?.name)
         val all = TektonResourceIndex.all(project, setOf("Pipeline", "PipelineRun")).map { it.resource.name }.sorted()
-        assertEquals(listOf("build-and-deploy", "build-and-deploy-"), all)
+        assertEquals(listOf("build-and-deploy", "build-and-deploy-", "embedded", "propagated-workspace"), all)
         assertTrue(GlobalSearchScope.allScope(project).contains(myFixture.file.virtualFile))
     }
 
@@ -117,7 +137,7 @@ class GraphTest : BasePlatformTestCase() {
         val model = builder.createStructureViewModel(null)
         try {
             val resources = model.root.children.map { (it as StructureViewTreeElement).presentation.presentableText }
-            assertEquals(listOf("git-clone", "build", "build-and-deploy", "build-and-deploy-"), resources)
+            assertEquals(listOf("git-clone", "build", "build-and-deploy", "build-and-deploy-", "embedded", "propagated-workspace"), resources)
             val pipeline = model.root.children[2]
             val groups = pipeline.children.map { it.presentation.presentableText }
             assertEquals(listOf("Params", "Workspaces", "Results", "Tasks", "Finally"), groups)

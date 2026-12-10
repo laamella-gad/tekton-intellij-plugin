@@ -31,7 +31,7 @@ object TektonModel {
     /** The pipeline shown for a selectable resource: the Pipeline itself, or the one behind a PipelineRun. */
     fun pipelineOf(project: Project, r: TektonResource, context: PsiFile?): Pipeline? = when (r) {
         is Pipeline -> r
-        is PipelineRun -> r.pipelineSpec ?: (r.pipelineRef as? Ref.Local)?.let { resolver(project, context).resolve(it, true) as? Pipeline }
+        is PipelineRun -> r.effectivePipelineSpec ?: (r.pipelineRef as? Ref.Local)?.let { resolver(project, context).resolve(it, true) as? Pipeline }
         else -> null
     }
 

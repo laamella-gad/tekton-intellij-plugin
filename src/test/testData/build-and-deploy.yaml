@@ -99,3 +99,44 @@ spec:
   params:
     - name: repo-url
       value: https://example.org/repo.git
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: embedded
+spec:
+  params:
+    - name: declared
+      value: a
+    - name: propagated
+      value: b
+  pipelineSpec:
+    params:
+      - name: declared
+    tasks:
+      - name: inline
+        params:
+          - name: extra
+            value: $(params.propagated)
+        taskSpec:
+          steps:
+            - name: s
+              image: $(params.propagated)
+              script: echo $(params.extra)
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: propagated-workspace
+spec:
+  workspaces:
+    - name: shared
+  tasks:
+    - name: writer
+      taskSpec:
+        workspaces:
+          - name: shared
+        steps:
+          - name: s
+            image: alpine
+            script: touch $(workspaces.shared.path)/x

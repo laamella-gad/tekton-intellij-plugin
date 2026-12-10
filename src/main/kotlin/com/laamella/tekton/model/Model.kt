@@ -160,7 +160,27 @@ data class PipelineRun(
     val workspaces: List<WorkspaceBinding>,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
-) : TektonResource
+) : TektonResource {
+    /**
+     * The embedded pipeline as Tekton runs it. Params of the run are propagated into an embedded
+     * `pipelineSpec` even when the spec does not declare them ("propagated parameters"), so they
+     * are added as implicit declarations, typed from the passed value.
+     */
+    val effectivePipelineSpec: Pipeline?
+        get() {
+            val spec = pipelineSpec ?: return null
+            val declared = spec.params.map { it.name }.toSet()
+            val propagated = params.filter { it.name !in declared }.map { p ->
+                val type = when (p.value) {
+                    is Value.Str -> ParamType.STRING
+                    is Value.Arr -> ParamType.ARRAY
+                    is Value.Obj -> ParamType.OBJECT
+                }
+                ParamSpec(p.name, type, p.value, "propagated from the PipelineRun", p.source)
+            }
+            return if (propagated.isEmpty()) spec else spec.copy(params = spec.params + propagated)
+        }
+}
 
 /** Any other Tekton kind (TaskRun, StepAction, Trigger kinds, ...): recognised and listed, not modelled yet. */
 data class OtherResource(

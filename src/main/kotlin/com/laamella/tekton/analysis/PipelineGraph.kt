@@ -179,8 +179,12 @@ object GraphBuilder {
                     }
                 }
                 val declared = declParams.map { it.name }.toSet()
-                (pt.params + (pt.matrix?.params ?: emptyList())).filter { it.name !in declared }
-                    .forEach { inputs += boundPort(it, null, PortState.UNKNOWN) }
+                // Embedded specs receive undeclared params too (Tekton "propagated parameters").
+                val embedded = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
+                pt.params.filter { it.name !in declared }
+                    .forEach { inputs += boundPort(it, null, if (embedded) PortState.BOUND else PortState.UNKNOWN) }
+                pt.matrix?.params?.filter { it.name !in declared }
+                    ?.forEach { inputs += boundPort(it, null, if (embedded) PortState.MATRIX else PortState.UNKNOWN) }
             } else {
                 pt.params.forEach { inputs += boundPort(it, null, PortState.BOUND) }
                 pt.matrix?.params?.forEach { inputs += boundPort(it, null, PortState.MATRIX) }
@@ -203,7 +207,14 @@ object GraphBuilder {
                 is Pipeline -> resolved.workspaces
                 else -> null
             }
-            val boundWs = pt.workspaces.associateBy { it.name }
+            // Embedded task specs also receive pipeline workspaces of the same name without a
+            // binding (Tekton "propagated workspaces").
+            val embeddedTask = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
+            val propagatedWs = if (embeddedTask && declWs != null) {
+                declWs.filter { d -> pt.workspaces.none { it.name == d.name } && pipeline.workspaces.any { it.name == d.name } }
+                    .map { WorkspaceBinding(it.name, it.name, null, it.source) }
+            } else emptyList()
+            val boundWs = (pt.workspaces + propagatedWs).associateBy { it.name }
             val workspaces = if (declWs != null) {
                 declWs.map { d ->
                     val b = boundWs[d.name]
@@ -212,7 +223,8 @@ object GraphBuilder {
                         d.optional -> PortState.DEFAULTED
                         else -> PortState.MISSING_REQUIRED
                     }
-                    Port(d.name, null, state, b?.workspace, b?.workspace, b?.source ?: d.source)
+                    val shown = b?.workspace?.let { if (b in propagatedWs) "$it (propagated)" else it }
+                    Port(d.name, null, state, shown, shown, b?.source ?: d.source)
                 } + pt.workspaces.filter { b -> declWs.none { it.name == b.name } }
                     .map { Port(it.name, null, PortState.UNKNOWN, it.workspace, it.workspace, it.source) }
             } else {
@@ -236,7 +248,7 @@ object GraphBuilder {
                     if (from != null) edges += Edge(from, PortRef(pt.name, null), EdgeKind.WHEN, w.display())
                 }
             }
-            pt.workspaces.forEach { b ->
+            (pt.workspaces + propagatedWs).forEach { b ->
                 if (b.workspace != null) edges += Edge(PortRef(WORKSPACES, b.workspace), PortRef(pt.name, b.name), EdgeKind.WORKSPACE, b.workspace)
             }
         }
