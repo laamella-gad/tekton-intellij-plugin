@@ -383,7 +383,7 @@ writes by hand are honored.
 | TKN-S001 | `taskRef`/`pipelineRef`/StepAction ref unresolved (§6.3) | warn/error |
 | TKN-S002 | Required task param (no default) not passed by PipelineTask | error |
 | TKN-S003 | PipelineTask passes param the Task doesn't declare | warning |
-| TKN-S004 | Param type mismatch (string ↔ array ↔ object; object keys missing) | error |
+| TKN-S004 | Param type mismatch (string ↔ array ↔ object; object keys missing); key outside the object param's `properties` (Tekton ignores it) | error / warning |
 | TKN-S005 | `$(params.x)` references undeclared param (Task or Pipeline scope) | error |
 | TKN-S006 | Task workspace (non-optional) not bound; binding to unknown pipeline workspace | error |
 | TKN-S007 | `$(tasks.t.results.r)`: unknown task, unknown result, a `finally` task referenced from `tasks` or from another `finally` task, or a task that runs a Pipeline (Pipelines-in-Pipelines results are rejected) | error |
@@ -393,7 +393,7 @@ writes by hand are honored.
 | TKN-S011 | Names not DNS-1123 compliant | error |
 | TKN-S012 | Both or neither of `taskRef`/`taskSpec` | error |
 | TKN-S013 | Pipeline result value references nonexistent task result | error |
-| TKN-S014 | Unused Pipeline param / workspace / Task result | weak warning |
+| TKN-S014 | Unused Pipeline param / workspace / Task result; key passed to an object param without `properties` that is never referenced | weak warning |
 | TKN-S015 | PipelineRun: missing required pipeline params / workspaces, unknown pipeline | error |
 | TKN-S016 | `when` malformed: `input`+`operator`+non-empty `values`, or `cel` alone (which needs the `enable-cel-in-whenexpression` feature flag); refs to unknown results | error |
 | TKN-S017 | Matrix param also in `params`, or matrix on non-array param | error |

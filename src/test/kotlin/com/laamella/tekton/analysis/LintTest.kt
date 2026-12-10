@@ -280,6 +280,7 @@ class LintTest : BasePlatformTestCase() {
                           url: $(params.repo.url)
                       - name: loose
                         value:
+                          x: used
                           anything: x
                   - name: full
                     taskRef:
@@ -299,9 +300,15 @@ class LintTest : BasePlatformTestCase() {
                 "[S004] Param 'git' lacks key(s) 'commit'",
                 "[S004] Param 'repo' lacks key(s) 'revision'",
             ),
-            fs.filter { it.ruleId == "TKN-S004" }.map { "[S004] ${it.message}" }.toSet(),
+            fs.filter { it.ruleId == "TKN-S004" && it.severity == Severity.ERROR }.map { "[S004] ${it.message}" }.toSet(),
         )
-        assertEquals(3, fs.count { it.ruleId == "TKN-S004" })
+        assertEquals(
+            setOf(
+                "TKN-S004 WARNING Key 'extra' is not declared in the properties of param 'git', so it is unused",
+                "TKN-S014 WEAK Key 'anything' of param 'loose' is never used",
+            ),
+            fs.filter { "Key '" in it.message }.map { "${it.ruleId} ${it.severity} ${it.message}" }.toSet(),
+        )
     }
 
     fun testNearMissesInScriptsAndParams() {

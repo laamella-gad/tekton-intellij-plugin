@@ -125,8 +125,12 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         }
     }
 
-    /** S004: a value passed for [decl] has the wrong type, or lacks keys of an object param. */
-    fun paramValue(decl: ParamSpec, pv: ParamValue) {
+    /**
+     * S004: a value passed for [decl] has the wrong type, or lacks keys of an object param. Keys
+     * outside `properties` get a warning (Tekton ignores them); with no `properties`, keys that
+     * [used] never references get a weak warning (skipped when [used] is null: usage unknown).
+     */
+    fun paramValue(decl: ParamSpec, pv: ParamValue, used: KeyUse?) {
         val given = when (val v = pv.value) {
             is Value.Str -> if (v.text.contains("$(")) null else ParamType.STRING
             is Value.Arr -> ParamType.ARRAY
@@ -136,6 +140,15 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             add("TKN-S004", Severity.ERROR, "Param '${pv.name}' is ${decl.type.name.lowercase()} but gets ${given.name.lowercase()}", pv.source)
         else missingKeys(decl, pv.value)?.let {
             add("TKN-S004", Severity.ERROR, "Param '${pv.name}' lacks key(s) $it", pv.source)
+        }
+        val v = pv.value as? Value.Obj ?: return
+        if (decl.type != ParamType.OBJECT) return
+        val props = decl.properties
+        for ((k, s) in v.entries) when {
+            props != null && k !in props ->
+                add("TKN-S004", Severity.WARNING, "Key '$k' is not declared in the properties of param '${pv.name}', so it is unused", s.source)
+            props == null && used != null && !used.uses(pv.name, k) ->
+                add("TKN-S014", Severity.WEAK, "Key '$k' of param '${pv.name}' is never used", s.source)
         }
     }
 
@@ -150,6 +163,14 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         if (decl.type != ParamType.OBJECT || v !is Value.Obj) return null
         val missing = (decl.properties ?: return null).filter { it !in v.entries }
         return if (missing.isEmpty()) null else missing.joinToString(", ") { "'$it'" }
+    }
+
+    /** Which object param keys some texts reference; a keyless or `[*]` reference uses every key. */
+    class KeyUse(texts: List<String>) {
+        private val refs = texts.flatMap { VarRefs.find(it) }.filterIsInstance<VarRef.Param>()
+        private val whole = refs.filter { it.key == null }.map { it.name }.toSet()
+        private val keys = refs.mapNotNull { r -> r.key?.let { r.name to it } }.toSet()
+        fun uses(param: String, key: String) = param in whole || (param to key) in keys
     }
 
     fun nearMisses(text: Text, params: Set<String>) {
@@ -181,7 +202,10 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 add("TKN-S015", Severity.WARNING, "Pipeline '${p.name}' declares no workspace '${it.name}'", it.nameSource)
             }
             val declared = p.params.filter { !it.implicit }.associateBy { it.name }
-            for (pv in r.params) declared[pv.name]?.let { paramValue(it, pv) }
+            val used = if (p.allTasks.any { it.target is TaskTarget.InlinePipeline }) null else KeyUse(
+                p.allTasks.flatMap { pt -> pt.texts + ((pt.target as? TaskTarget.InlineTask)?.spec?.texts ?: emptyList()) }.map { it.text } +
+                    p.results.flatMap { res -> res.value.strings().map { it.text } })
+            for (pv in r.params) declared[pv.name]?.let { paramValue(it, pv, used) }
             if (r.pipelineSpec != null) PipelineChecker(p).check()
         }
         timeouts(r)
@@ -326,7 +350,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             if (!embedded) (pt.params + matrixParams).filter { it.name !in declared }.forEach {
                 add("TKN-S003", Severity.WARNING, "$what declares no param '${it.name}'", it.nameSource)
             }
-            for (pv in pt.params) declared[pv.name]?.let { paramValue(it, pv) }
+            val used = KeyUse(t.texts.map { it.text })
+            for (pv in pt.params) declared[pv.name]?.let { paramValue(it, pv, used) }
             val bound = pt.workspaces.map { it.name }.toSet()
             t.workspaces.filter { !it.optional && it.name !in bound && !(embedded && it.name in ws) }.forEach {
                 add("TKN-S006", Severity.ERROR, "$what needs workspace '${it.name}', which is not bound", pt.nameSource)
