@@ -121,6 +121,47 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals(listOf("STATUS", "TEST_OUTPUT"), (g.node("a") as TaskNode).outputs.map { it.name })
     }
 
+    fun testPipelineParamValuesShowDefaultsOrRunValues() {
+        myFixture.addFileToProject("p.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: vals
+            spec:
+              params:
+                - name: workers
+                  default: "2"
+                - name: snapshot
+              tasks:
+                - name: t
+                  params:
+                    - name: workers
+                      value: ${'$'}(params.workers)
+                  taskSpec:
+                    steps:
+                      - image: alpine
+        """.trimIndent())
+        val run = myFixture.addFileToProject("r.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              name: r
+            spec:
+              pipelineRef:
+                name: vals
+              params:
+                - name: workers
+                  value: "8"
+        """.trimIndent()) as YAMLFile
+        val p = TektonModel.pipelineOf(project, PsiLoader.load(run).single().resource, run)!!
+        val params = TektonModel.graph(project, p, run).nodes.filterIsInstance<PipelineParamsNode>().single()
+        assertEquals("8", params.outputs.single { it.name == "workers" }.literal)
+        val layout = GraphLayouter.layout(TektonModel.graph(project, p, run), ViewOptions(), { t, _ -> t.length * 7 })
+        val values = layout.nodes.single { it.node is PipelineParamsNode }.ports.associate { it.label to it.value }
+        assertEquals("= 8", values["workers"])
+        assertEquals("= (no default)", values["snapshot"])
+    }
+
     fun testStagesPutFinallyLast() {
         val stages = graph().stages()
         assertEquals(listOf("fetch", "scan"), stages[0].map { it.id }.sorted())

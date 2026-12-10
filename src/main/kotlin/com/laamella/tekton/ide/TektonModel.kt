@@ -41,9 +41,18 @@ object TektonModel {
                     pac.filterIsInstance<Pipeline>().firstOrNull { it.name == ref.name }
                         ?: resolver(project, context).resolve(ref, true) as? Pipeline
                 }
-            p?.let { PipelinesAsCode.inline(it, pac.filterIsInstance<Task>()) }
+            p?.let { withRunValues(PipelinesAsCode.inline(it, pac.filterIsInstance<Task>()), r) }
         }
         else -> null
+    }
+
+    /** The params' starting values as seen from [run]: what the run passes replaces the default. */
+    private fun withRunValues(p: Pipeline, run: PipelineRun): Pipeline {
+        val passed = run.params.associateBy { it.name }
+        if (passed.isEmpty()) return p
+        return p.copy(params = p.params.map { spec ->
+            passed[spec.name]?.let { spec.copy(default = it.value, description = "set by PipelineRun ${run.name}") } ?: spec
+        })
     }
 
     fun graph(project: Project, pipeline: Pipeline, context: PsiFile?): PipelineGraph =

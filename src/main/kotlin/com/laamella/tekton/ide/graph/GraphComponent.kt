@@ -399,7 +399,16 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
                 drawClipped(g, v, vx, baseline, b.x + b.w - m.portPad)
             }
         } else {
-            g.drawString(label, b.x + b.w - m.portPad - fm.stringWidth(label), baseline)
+            val right = b.x + b.w - m.portPad
+            val v = p.value
+            if (v == null) {
+                g.drawString(label, right - fm.stringWidth(label), baseline)
+            } else {
+                val x = right - fm.stringWidth("$label $v")
+                g.drawString(label, x, baseline)
+                g.color = Colors.secondary
+                g.drawString(v, x + fm.stringWidth("$label "), baseline)
+            }
         }
         g.composite = composite
     }

@@ -269,10 +269,15 @@ object GraphLayouter {
 
     private fun valueText(p: Port, opts: ViewOptions, m: Metrics): String? {
         if (!opts.literals) return null
-        val v = p.literal ?: return null
+        val v = (p.literal ?: return null).ifEmpty { "\"\"" }
         val t = if (v.length > m.literalMax) v.take(m.literalMax - 1) + "…" else v
         return "= $t"
     }
+
+    /** Pipeline params show the value they start with: the default, or what the PipelineRun passes. */
+    private fun outValueText(n: Node, p: Port, opts: ViewOptions, m: Metrics): String? =
+        if (n !is PipelineParamsNode || !opts.literals) null
+        else valueText(p, opts, m) ?: "= (no default)"
 
     private fun size(n: Node, opts: ViewOptions, measure: TextMeasure, m: Metrics): Pair<Int, Int> {
         val sub = subtitle(n)
@@ -284,7 +289,9 @@ object GraphLayouter {
             val inW = ins.getOrNull(i)?.let { p ->
                 measure.width(p.name, false) + (valueText(p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
             } ?: 0
-            val outW = outs.getOrNull(i)?.let { measure.width(it.name, false) } ?: 0
+            val outW = outs.getOrNull(i)?.let { p ->
+                measure.width(p.name, false) + (outValueText(n, p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
+            } ?: 0
             w = maxOf(w, inW + outW + 2 * m.portPad + 24)
         }
         val ws = wsOf(n, opts)
@@ -310,7 +317,7 @@ object GraphLayouter {
         }
         outputsOf(n).forEachIndexed { i, p ->
             val top = y + m.header + i * m.row
-            ports += PortBox(p, PortSide.OUT, n is PipelineWorkspacesNode, x + w, top + m.row / 2, top, p.name, null)
+            ports += PortBox(p, PortSide.OUT, n is PipelineWorkspacesNode, x + w, top + m.row / 2, top, p.name, outValueText(n, p, opts, m))
         }
         val ws = wsOf(n, opts)
         var wsLabelY: Int? = null
