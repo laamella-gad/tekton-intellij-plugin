@@ -2,6 +2,26 @@
     <id>com.laamella.tekton</id>
     <name>Tekton Pipelines: Viewer &amp; Lint</name>
     <vendor url="https://github.com/laamella-gad">Laamella Gad</vendor>
+    <description><![CDATA[
+        Visualizes Tekton Pipelines as a data-flow graph and shows problems in Tekton YAML.
+        <ul>
+            <li>Tekton tool window: tasks, run order, parameter and result flow, when-guards and workspaces.</li>
+            <li>Click a port to trace where a value comes from and where it goes; Ctrl+Click navigates to the YAML.</li>
+            <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
+        </ul>
+        <p>This is a community plugin. It is not affiliated with or endorsed by the Tekton project or the
+        Continuous Delivery Foundation.</p>
+    ]]></description>
     <depends>com.intellij.modules.platform</depends>
     <depends>org.jetbrains.plugins.yaml</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileBasedIndex implementation="com.laamella.tekton.loader.TektonResourceIndex"/>
+        <toolWindow id="Tekton" anchor="right" secondary="false" icon="/icons/tekton.svg"
+                    factoryClass="com.laamella.tekton.ide.graph.TektonToolWindowFactory"/>
+        <structureViewBuilder key="YAML" order="first"
+                              factoryClass="com.laamella.tekton.ide.structure.TektonStructureViewProvider"/>
+        <codeInsight.lineMarkerProvider language="yaml"
+                                        implementationClass="com.laamella.tekton.ide.graph.ShowGraphLineMarkerProvider"/>
+    </extensions>
 </idea-plugin>

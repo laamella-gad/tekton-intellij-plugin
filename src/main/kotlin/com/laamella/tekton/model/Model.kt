@@ -180,8 +180,8 @@ fun interface TaskResolver {
 
         fun of(resources: Collection<TektonResource>) = TaskResolver { ref, wantPipeline ->
             resources.firstOrNull { r ->
-                r.name == ref.name && if (wantPipeline) r is Pipeline else r is Task &&
-                    (ref.kind == null || ref.kind == r.kind)
+                r.name == ref.name &&
+                    (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind == null || ref.kind == r.kind)))
             }
         }
     }
