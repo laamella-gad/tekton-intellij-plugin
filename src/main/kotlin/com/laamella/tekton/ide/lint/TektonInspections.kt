@@ -58,6 +58,7 @@ abstract class TektonInspection(private val category: LintCategory) : LocalInspe
                 Severity.ERROR -> ProblemHighlightType.GENERIC_ERROR_OR_WARNING
                 Severity.WARNING -> ProblemHighlightType.WARNING
                 Severity.WEAK -> ProblemHighlightType.WEAK_WARNING
+                Severity.INFO -> ProblemHighlightType.INFORMATION
             }
             manager.createProblemDescriptor(element, range.shiftLeft(element.textRange.startOffset),
                 "[${f.ruleId.removePrefix("TKN-")}] ${f.message}", type, isOnTheFly, *fixes(f))
@@ -87,3 +88,5 @@ class TektonParamsWorkspacesInspection : TektonInspection(LintCategory.PARAMS_WO
 class TektonPipelineStructureInspection : TektonInspection(LintCategory.STRUCTURE)
 class TektonDeprecatedApiInspection : TektonInspection(LintCategory.DEPRECATED)
 class TektonVariableSyntaxInspection : TektonInspection(LintCategory.SYNTAX)
+class TektonBestPracticesInspection : TektonInspection(LintCategory.BEST_PRACTICES)
+class TektonStrictBestPracticesInspection : TektonInspection(LintCategory.BEST_PRACTICES_STRICT)

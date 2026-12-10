@@ -17,7 +17,7 @@ class LintTest : BasePlatformTestCase() {
     private fun lint(yaml: String): List<Finding> {
         val f = myFixture.configureByText("t.yaml", yaml.trimIndent()) as YAMLFile
         val rs = PsiLoader.load(f).map { it.resource }
-        return Lint.check(rs, LintContext(TaskResolver.of(rs)))
+        return Lint.check(rs, LintContext(TaskResolver.of(rs))).filter { it.ruleId.startsWith("TKN-S") } // best practices: BestPracticesTest
     }
 
     private fun List<Finding>.ids() = map { it.ruleId }.toSet()

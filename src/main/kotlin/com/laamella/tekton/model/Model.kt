@@ -182,6 +182,10 @@ data class Task(
     /** Every scalar of the spec except declarations' names and descriptions. */
     val texts: List<Text> = emptyList(),
     override val pipelineResources: List<SourceRef> = emptyList(),
+    /** `spec.description`. */
+    val description: String? = null,
+    /** `metadata.namespace`, if written. */
+    val namespace: Text? = null,
 ) : TektonResource
 
 data class Pipeline(
@@ -198,6 +202,10 @@ data class Pipeline(
     override val version: String? = null,
     override val pipelineResources: List<SourceRef> = emptyList(),
     val annotations: Map<String, String> = emptyMap(),
+    /** `spec.description`. */
+    val description: String? = null,
+    /** `metadata.namespace`, if written. */
+    val namespace: Text? = null,
 ) : TektonResource {
     val allTasks: List<PipelineTask> get() = tasks + finally
 }

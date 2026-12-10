@@ -55,9 +55,10 @@ object PsiLoader {
             val nameSrc = meta?.let { keySrc(it, "name") ?: keySrc(it, "generateName") } ?: src(top)
             val spec = top.map("spec")
             val version = meta?.map("labels")?.str("app.kubernetes.io/version")
+            val namespace = (meta?.getKeyValueByKey("namespace")?.value as? YAMLScalar)?.let { Text(it.textValue, "metadata.namespace", src(it)) }
             return when (kind) {
-                "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc).copy(version = version)
-                "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version, annotations = annotations(meta))
+                "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc).copy(version = version, namespace = namespace)
+                "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version, annotations = annotations(meta), namespace = namespace)
                 "PipelineResource" -> OtherResource(api, kind, name, src(top), nameSrc, pipelineResources = listOf(nameSrc))
                 "PipelineRun" -> PipelineRun(
                     api, kind, name,
@@ -93,6 +94,7 @@ object PsiLoader {
             source = source, nameSource = nameSrc,
             texts = spec?.let { texts(it, "", emptySet()) } ?: emptyList(),
             pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
+            description = spec?.str("description"),
         )
 
         /**
@@ -128,6 +130,7 @@ object PsiLoader {
             finally = spec?.seq("finally").maps().map { pipelineTask(api, it) },
             source = source, nameSource = nameSrc,
             pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
+            description = spec?.str("description"),
         )
 
         fun pipelineTask(api: String, m: YAMLMapping): PipelineTask {

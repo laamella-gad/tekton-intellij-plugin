@@ -1,0 +1,15 @@
+<html><body>
+Reports Tekton definitions that work but are risky or hard to maintain:
+<ul>
+<li>B001: step or sidecar image without a tag, or with <code>:latest</code>.</li>
+<li>B003: steps without <code>computeResources</code> and no <code>stepTemplate</code> default.</li>
+<li>B004: privileged containers, privilege escalation, <code>runAsUser: 0</code>, <code>runAsNonRoot: false</code>.</li>
+<li>B005: params named like secrets (<code>password</code>, <code>token</code>, <code>apiKey</code>, ...) and hard-coded credentials (GitHub, GitLab, AWS, Slack, Google keys, private keys).</li>
+<li>B006: tasks that may run at the same time and write the same workspace.</li>
+<li>B007: scripts with a shell shebang but no <code>set -e</code> (scripts without a shebang get <code>set -e</code> from Tekton).</li>
+<li>B008: hard-coded <code>metadata.namespace</code> on a Task or Pipeline.</li>
+<li>B010: <code>$(params.x)</code> pasted into a script, which allows command injection; pass it through <code>env</code>.</li>
+<li>B011 (information): embedded <code>taskSpec</code> with many steps.</li>
+</ul>
+<p>Suppress with a <code># noinspection TektonBestPractices</code> comment.</p>
+</body></html>

@@ -2,10 +2,10 @@ package com.laamella.tekton.analysis
 
 import com.laamella.tekton.model.*
 
-enum class Severity { ERROR, WARNING, WEAK }
+enum class Severity { ERROR, WARNING, WEAK, INFO }
 
 /** One IDE inspection per category (design §7). */
-enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, SYNTAX }
+enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, SYNTAX, BEST_PRACTICES, BEST_PRACTICES_STRICT }
 
 /**
  * A rule violation at [source]. When [refText] is given, it is the exact text inside [source]
@@ -31,20 +31,23 @@ class LintContext(
     val lenient: Boolean = false,
 )
 
-/** Static definition lint, rules TKN-S001..S020 and S028 (design §7.1). PSI-free. */
+/** Static definition lint, rules TKN-S001..S020 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
 object Lint {
     fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
         "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
         "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017" -> LintCategory.PARAMS_WORKSPACES
         "TKN-S019" -> LintCategory.DEPRECATED
         "TKN-S028" -> LintCategory.SYNTAX
-        else -> LintCategory.STRUCTURE
+        "TKN-B002", "TKN-B009" -> LintCategory.BEST_PRACTICES_STRICT
+        else -> if (ruleId.startsWith("TKN-B")) LintCategory.BEST_PRACTICES else LintCategory.STRUCTURE
     }
 
     fun check(resources: List<TektonResource>, ctx: LintContext = LintContext()): List<Finding> {
         val out = ArrayList<Finding>()
         val checker = Checker(ctx, out)
         resources.forEach(checker::resource)
+        val bp = BestPractices(ctx, out)
+        resources.forEach(bp::resource)
         return out.distinct()
     }
 

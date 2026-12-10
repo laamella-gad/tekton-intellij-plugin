@@ -42,6 +42,12 @@
         <localInspection language="yaml" shortName="TektonVariableSyntax" displayName="Malformed variable references" groupName="Tekton"
                          enabledByDefault="true" level="WARNING"
                          implementationClass="com.laamella.tekton.ide.lint.TektonVariableSyntaxInspection"/>
+        <localInspection language="yaml" shortName="TektonBestPractices" displayName="Best practices" groupName="Tekton"
+                         enabledByDefault="true" level="WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonBestPracticesInspection"/>
+        <localInspection language="yaml" shortName="TektonStrictBestPractices" displayName="Strict best practices (digest pinning, descriptions)" groupName="Tekton"
+                         enabledByDefault="false" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonStrictBestPracticesInspection"/>
         <projectConfigurable parentId="tools" id="tekton.sources" displayName="Tekton Task Sources"
                              instance="com.laamella.tekton.ide.sources.SourcesConfigurable"/>
         <gotoDeclarationHandler implementation="com.laamella.tekton.ide.lint.TektonGotoDeclarationHandler"/>
