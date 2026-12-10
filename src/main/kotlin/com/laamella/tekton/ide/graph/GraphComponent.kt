@@ -143,19 +143,23 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val hn = HashSet<String>()
         if (s != null) {
             hn += s.node
+            fun mark(e: Edge) {
+                e.from.port?.let { hp += Triple(e.from.node, it, PortSide.OUT) }
+                e.to.port?.let { hp += Triple(e.to.node, it, PortSide.IN) }
+            }
             val flow = edges.filter { it.kind != EdgeKind.RUN_AFTER && it.kind != EdgeKind.WORKSPACE }
             fun up(n: String, seen: MutableSet<String>) {
                 if (!seen.add(n)) return
                 hn += n
                 flow.filter { it.to.node == n }.forEach { e ->
-                    he += e; e.from.port?.let { hp += Triple(e.from.node, it, PortSide.OUT) }; up(e.from.node, seen)
+                    he += e; mark(e); up(e.from.node, seen)
                 }
             }
             fun down(n: String, seen: MutableSet<String>) {
                 if (!seen.add(n)) return
                 hn += n
                 flow.filter { it.from.node == n }.forEach { e ->
-                    he += e; e.to.port?.let { hp += Triple(e.to.node, it, PortSide.IN) }; down(e.to.node, seen)
+                    he += e; mark(e); down(e.to.node, seen)
                 }
             }
             when (s) {

@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: draft design, no code yet.
+Status: M1 implemented (model, loader, index, graph view, structure view); M2 onwards not started.
 
 ## 1. Goals and non-goals
 
@@ -46,7 +46,7 @@ Status: draft design, no code yet.
 | YAML | Bundled `org.jetbrains.plugins.yaml` (PSI, multi-document support) |
 | Pipeline view | Custom-painted Swing `JComponent` with a small built-in layered layout; no libraries, no web stack |
 | Kustomize | External `kustomize` or `kubectl kustomize` via `GeneralCommandLine` |
-| Tests | JUnit 5 for model/analysis; `BasePlatformTestCase` for IDE layer |
+| Tests | JUnit 4 (`kotlin-test-junit`, matches the platform test framework) for model/analysis; `BasePlatformTestCase` for IDE layer |
 | Distribution | JetBrains Marketplace: signed builds, Plugin Verifier in CI against supported IDE versions |
 | License | Apache-2.0 (`LICENSE` at repo root) |
 
@@ -552,10 +552,12 @@ pipeline.yaml
 - Navigation, autoscroll to/from source and speed search come free from the platform.
 - Implementation: `StructureViewBuilderProvider` registered for the YAML file type
   (`com.intellij.structureViewBuilder`), returning `null` for non-Tekton files so the YAML
-  plugin's own structure view is used there. **To verify:** fallback to the YAML language
-  structure view when the provider returns `null`; else use `StructureViewExtension` to enrich the
-  YAML view instead.
-- Built from the same model as the graph (§4), no separate parsing.
+  plugin's own structure view is used there. **Verified:** the `structureViewBuilder` beans for
+  key `YAML` are tried in order and a `null` result falls through to the language structure view,
+  so registering with `order="first"` is enough.
+- Built directly on the YAML PSI (same header checks as the loader, §4), so every element is the
+  PSI node itself and navigation/autoscroll need no extra code. M1 ships the alphabetical sorter
+  only; the stage grouper and the filters come later.
 
 ### 8.4 EventListener view
 
@@ -624,7 +626,7 @@ Rule severities: native inspection profile (no custom UI).
 
 ## 12. Milestones
 
-1. **M1 — Model + graph view:** PSI loader, index, graph builder, layered layout, painted graph tool window with navigation, structure view.
+1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph tool window with navigation, structure view.
 2. **M2 — Static lint:** `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
 3. **M3 — Resolution:** task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
 4. **M4 — Kustomize:** renderer, source mapping, ExternalAnnotator, rendered view.
