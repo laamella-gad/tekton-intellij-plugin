@@ -298,8 +298,14 @@ object Versions {
             return candidates.withIndex().maxWithOrNull(compareBy<IndexedValue<TektonResource>, String?>(::compare) { of(it.value) }
                 .thenByDescending { it.index })?.value
         }
-        return candidates.firstOrNull { of(it) == wanted }
+        // Konflux asks for the minor version (`0.1`) of a folder `x/0.1/` whose label is the full
+        // version (`0.1.2`): an exact label wins, then the folder, then the highest label `wanted.*`.
+        return candidates.firstOrNull { it.version == wanted }
+            ?: candidates.firstOrNull { folder(it) == wanted }
+            ?: candidates.filter { it.version?.startsWith("$wanted.") == true }.maxWithOrNull(compareBy(::compare) { it.version })
     }
+
+    private fun folder(r: TektonResource): String? = FOLDER.findAll(r.source.file).lastOrNull()?.groupValues?.get(1)
 
     private fun sharedFolders(a: String, b: String): Int =
         a.split('/').dropLast(1).zip(b.split('/').dropLast(1)).takeWhile { (x, y) -> x == y }.count()

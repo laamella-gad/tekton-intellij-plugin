@@ -20,6 +20,17 @@ class VersionsTest {
     }
 
     @Test
+    fun minorVersionMatchesFolderOrLabelPrefix() {
+        val ko = task("0.1.2", "file:///r/task/ko-oci-ta/0.1/ko-oci-ta.yaml")
+        assertEquals(ko, Versions.pick(listOf(ko), "0.1"))
+        val p1 = task("0.2.1")
+        val p3 = task("0.2.3")
+        assertEquals(p3, Versions.pick(listOf(p1, p3), "0.2"))
+        assertEquals(p1, Versions.pick(listOf(p1, p3), "0.2.1"))
+        assertNull(Versions.pick(listOf(p1, p3), "0.20"))
+    }
+
+    @Test
     fun currentLatestAndMissingPickHighest() {
         assertEquals(v010, Versions.pick(all, null))
         assertEquals(v010, Versions.pick(all, "current"))
