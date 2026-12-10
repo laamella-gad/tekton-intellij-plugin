@@ -1,6 +1,7 @@
 package com.laamella.tekton.ide.graph
 
 import com.intellij.openapi.project.Project
+import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
@@ -45,9 +46,11 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     /** Called when the selection changes, with HTML for the info panel. */
     var onSelectionChanged: (String) -> Unit = {}
 
-    private val baseFont: Font get() = JBFont.label().deriveFont(JBFont.label().size2D / JBUIScale.scale(1f))
-    private val boldFont: Font get() = baseFont.deriveFont(Font.BOLD)
-    private val smallFont: Font get() = baseFont.deriveFont(baseFont.size2D - 1.5f)
+    // Painting applies HiDPI scale × zoom to the Graphics, so fonts are taken back to unscaled size.
+    private fun unscaled(f: JBFont): JBFont = f.deriveFont(f.size2D / JBUIScale.scale(1f))
+    private val baseFont: JBFont get() = unscaled(JBFont.label())
+    private val boldFont: JBFont get() = baseFont.asBold()
+    private val smallFont: JBFont get() = unscaled(JBFont.small())
 
     private var hiEdges: Set<Edge> = emptySet()
     private var hiPorts: Set<Triple<String, String, PortSide>> = emptySet()
@@ -379,7 +382,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             }
         }
         // Label.
-        g.font = if (p.port.inferred) baseFont.deriveFont(Font.ITALIC) else baseFont
+        g.font = if (p.port.inferred) baseFont.asItalic() else baseFont
         val bad = p.port.state == PortState.MISSING_REQUIRED || p.port.state == PortState.UNKNOWN
         g.color = when {
             bad -> Colors.error
@@ -603,24 +606,31 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     }
 }
 
-/** Theme-aware colors (light, dark). */
+/**
+ * Graph colors. Text, border and separator follow platform theme keys; the diagram-specific colors
+ * use `TektonGraph.*` keys so a theme can override them, with light/dark fallbacks.
+ */
 object Colors {
-    val background = JBColor(0xFFFFFF, 0x1E1F22)
-    val nodeFill = JBColor(0xF7F8FA, 0x2B2D30)
-    val syntheticFill = JBColor(0xF0F1F4, 0x26282B)
-    val border = JBColor(0xC9CCD6, 0x4E5157)
-    val separator = JBColor(0xE4E6EB, 0x393B40)
-    val foreground = JBColor(0x1E1F22, 0xDFE1E5)
-    val secondary = JBColor(0x6C707E, 0x9DA0A8)
-    val data = JBColor(0x3574F0, 0x548AF7)
-    val runAfter = JBColor(0x8C8F99, 0x868A91)
-    val whenColor = JBColor(0xC77D1A, 0xE0A052)
-    val workspace = JBColor(0x208A70, 0x4FB3A0)
-    val error = JBColor(0xE55765, 0xF75464)
-    val warning = JBColor(0xC29A27, 0xD6AE44)
-    val finallyMarker = JBColor(0x8A5CD6, 0xB189F5)
-    val finallyFill = JBColor(Color(0x8A, 0x5C, 0xD6, 12), Color(0xB1, 0x89, 0xF5, 12))
-    val selectedRow = JBColor(Color(0x35, 0x74, 0xF0, 30), Color(0x54, 0x8A, 0xF7, 40))
+    private fun key(name: String, light: Int, dark: Int) = JBColor.namedColor("TektonGraph.$name", JBColor(light, dark))
+    private fun key(name: String, light: Color, dark: Color) = JBColor.namedColor("TektonGraph.$name", JBColor(light, dark))
 
-    fun dim(c: Color): Color = Color(c.red, c.green, c.blue, 40)
+    val background = key("background", 0xFFFFFF, 0x1E1F22)
+    val nodeFill = key("nodeFill", 0xF7F8FA, 0x2B2D30)
+    val syntheticFill = key("syntheticFill", 0xF0F1F4, 0x26282B)
+    val border = JBColor.namedColor("Component.borderColor", JBColor(0xC9CCD6, 0x4E5157))
+    val separator = JBColor.namedColor("Separator.separatorColor", JBColor(0xE4E6EB, 0x393B40))
+    val foreground = JBColor.namedColor("Label.foreground", JBColor(0x1E1F22, 0xDFE1E5))
+    val secondary = JBColor.namedColor("Label.infoForeground", JBColor(0x6C707E, 0x9DA0A8))
+    val data = key("data", 0x3574F0, 0x548AF7)
+    val runAfter = key("runAfter", 0x8C8F99, 0x868A91)
+    val whenColor = key("when", 0xC77D1A, 0xE0A052)
+    val workspace = key("workspace", 0x208A70, 0x4FB3A0)
+    val error = key("error", 0xE55765, 0xF75464)
+    val warning = key("warning", 0xC29A27, 0xD6AE44)
+    val finallyMarker = key("finallyMarker", 0x8A5CD6, 0xB189F5)
+    val finallyFill = key("finallyFill", Color(0x8A, 0x5C, 0xD6, 12), Color(0xB1, 0x89, 0xF5, 12))
+    val selectedRow = key("selectedRow", Color(0x35, 0x74, 0xF0, 30), Color(0x54, 0x8A, 0xF7, 40))
+
+    /** Translucent version of a theme color, for de-emphasised edges. */
+    fun dim(c: Color): Color = ColorUtil.withAlpha(c, 40 / 255.0)
 }
