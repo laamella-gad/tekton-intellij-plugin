@@ -663,7 +663,7 @@ Rule severities: native inspection profile (no custom UI).
 1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph tool window with navigation, structure view.
 2. **M2 — Static lint** *(done)*: `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
 3. **M3 — Resolution:** task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
-4. **M4 — Kustomize:** renderer, source mapping, ExternalAnnotator, rendered view.
+4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
 5. **M5 — Best practices:** TKN-B rules.
 6. **M6 — Extended kinds:** StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4).
 7. **M7 — Marketplace release:** signing, Plugin Verifier, listing, docs.
@@ -673,7 +673,7 @@ Rule severities: native inspection profile (no custom UI).
 
 | Topic | Decision |
 |---|---|
-| Data source | Static YAML only; kustomize via binary; Helm later |
+| Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
 | Form factor | IntelliJ plugin, Kotlin, 2025.1+ |
 | Interaction | Read-only: visualization + linting; no quick fixes / completion / edits |
