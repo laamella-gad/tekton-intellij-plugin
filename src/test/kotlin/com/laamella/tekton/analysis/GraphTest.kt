@@ -278,6 +278,29 @@ class GraphTest : BasePlatformTestCase() {
         assertTrue(PARAMS in all && RESULTS in all && WORKSPACES in all)
     }
 
+    fun testMovedNodesCarryPortsEdgesAndFinallyBand() {
+        val base = GraphLayouter.layout(graph(), ViewOptions(), { t, _ -> t.length * 7 })
+        val build = base.nodes.first { it.node.id == "build" }
+        val l = base.moved(mapOf("build" to Point(500, 300), "gone" to Point(5, 5), "fetch" to Point(0, 0)))
+        val moved = l.nodes.first { it.node.id == "build" }
+        assertEquals(build.x + 500, moved.x)
+        assertEquals(build.y + 300, moved.y)
+        assertEquals(build.ports.map { it.anchorY + 300 }, moved.ports.map { it.anchorY })
+        assertEquals("build", l.nodes.last().node.id) // painted on top
+        val into = l.edges.first { r -> r.edges.first().let { it.to.node == "build" && it.to.port == "commit" } }
+        val commit = moved.ports.first { it.side == PortSide.IN && it.port.name == "commit" }
+        assertEquals(Point(commit.anchorX, commit.anchorY), into.points.last())
+        assertEquals(2, into.points.size) // waypoints dropped when only one end moved
+        assertTrue(l.width >= moved.x + moved.w && l.height >= moved.y + moved.h)
+        // Untouched edges are unchanged; no moves give the same layout back.
+        val other = base.edges.first { r -> r.edges.none { it.from.node == "build" || it.to.node == "build" } }
+        assertTrue(other in l.edges)
+        assertSame(base, base.moved(mapOf("gone" to Point(5, 5))))
+        // Moving a finally task stretches the band around it.
+        val fin = l.moved(mapOf("notify" to Point(0, 900))).let { m -> m.nodes.first { it.node.id == "notify" } to m.finallyBand!! }
+        assertTrue(fin.second.y + fin.second.h >= fin.first.y + fin.first.h)
+    }
+
     fun testIndexFindsResources() {
         load()
         val tasks = TektonResourceIndex.find(project, listOf("Task"), "build")

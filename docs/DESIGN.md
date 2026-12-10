@@ -521,8 +521,13 @@ the node tooltip).
   expressions, and the list of issues on that task.
 - Hover on edge: full value expression (e.g. `"$(params.registry)/app:$(tasks.clone.results.commit)"`)
   or the `when` expression.
-- Ctrl+wheel zoom, drag to pan (inside `JBScrollPane`), *Fit* button. Arrow keys move selection
-  between nodes.
+- Ctrl+wheel zoom, drag empty space to pan (inside `JBScrollPane`), *Fit* button. Arrow keys move
+  selection between nodes.
+- Drag a node to move it. Moves are stored as per-node offsets on top of the automatic layout
+  (`GraphLayout.moved`), per graph (file + resource + drill-down path) in workspace state, so they
+  survive edits and view toggles; offsets of vanished nodes are ignored. Edges follow: an edge keeps
+  its waypoints only while both ends moved together, else it runs straight between the ports. The
+  finally band stretches to cover moved finally tasks. *Reset Layout* drops the offsets.
 - Toolbar counters: pipeline-level issues (unused params etc.) that belong to no task; click jumps
   to the first one.
 - Selector lists Pipelines, PipelineRuns and TriggerTemplates (shows the graph of the embedded
@@ -672,6 +677,7 @@ Rule severities: native inspection profile (no custom UI).
 | Structure view | Tekton-aware Structure view / File Structure popup (§8.3) alongside the graph |
 | Parameter flow | Ports on nodes (params in, results out), one edge per `$(...)` reference; sources/sinks as view toggles; default on: pipeline params, literal values; off: pipeline results, workspaces, collapse (never automatic). Toggles persisted per project, last-used becomes the default |
 | Graph interaction | Click port pins the value trace, hover shows a tooltip, Ctrl+Click navigates to YAML; no double-click on ports |
+| Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI), global or project scope |
 | `cluster` / `http` resolvers | Only via same-named Task in a dir/git source, else ignorable |

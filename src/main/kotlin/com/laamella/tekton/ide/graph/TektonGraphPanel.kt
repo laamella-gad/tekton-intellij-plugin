@@ -62,6 +62,7 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
         graph.setOptions(settings.options)
         graph.onSelectionChanged = { html -> info.text = "<html>$html</html>".replace("<html><html>", "<html>").replace("</html></html>", "</html>") }
         graph.onDrillDown = { n -> drillDown(n) }
+        graph.onOffsetsChanged = { o -> graphKey?.let { TektonViewSettings.getInstance(project).setOffsets(it, o) } }
 
         combo.renderer = SimpleListCellRenderer.create("") { it?.toString() ?: "" }
         combo.addActionListener {
@@ -92,6 +93,14 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
             })
             add(object : DumbAwareAction("Actual Size", null, AllIcons.General.ActualZoom) {
                 override fun actionPerformed(e: AnActionEvent) = graph.setZoom(1.0)
+            })
+            add(object : DumbAwareAction("Reset Layout", "Undo all node moves in this graph", AllIcons.Actions.Rollback) {
+                override fun actionPerformed(e: AnActionEvent) {
+                    graph.setOffsets(emptyMap())
+                    graphKey?.let { TektonViewSettings.getInstance(project).setOffsets(it, emptyMap()) }
+                }
+                override fun update(e: AnActionEvent) { e.presentation.isEnabled = graph.offsets.isNotEmpty() }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
             })
             addSeparator()
             add(toggle("Pipeline Params", "Show the pipeline params source node", { it.pipelineParams }) { o, v -> o.copy(pipelineParams = v) })
@@ -166,9 +175,16 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
         rebuild(keepSelection = false)
     }
 
+    /** Key of the shown graph for stored node positions: the selected resource plus the drill-down path. */
+    private var graphKey: String? = null
+
+    private fun keyOf(target: GraphTarget?, inner: Pipeline?): String? =
+        target?.let { t -> "${t.fileUrl}#${t.kind}/${t.name}" + (if (inner == null) "" else (stack.map { it.first } + inner.name).joinToString(">", ">")) }
+
     private fun rebuild(keepSelection: Boolean) {
         val target = combo.selectedItem as? GraphTarget
         val inner = drilled
+        val key = keyOf(target, inner)
         ReadAction.nonBlocking<PipelineGraph?> {
             if (target == null) return@nonBlocking null
             val file = VirtualFileManager.getInstance().findFileByUrl(target.fileUrl)?.let { PsiManager.getInstance(project).findFile(it) } as? YAMLFile
@@ -178,7 +194,8 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
                 ?: return@nonBlocking null
             TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
         }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { g ->
-            graph.setGraph(g, keepSelection)
+            graphKey = key
+            graph.setGraph(g, keepSelection, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap())
             if (!keepSelection) info.text = "<html>${InfoText.HINT}</html>"
         }.submit(AppExecutorUtil.getAppExecutorService())
     }

@@ -6,6 +6,7 @@ import com.laamella.tekton.ide.TektonModel
 import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.model.Pipeline
 import org.jetbrains.yaml.psi.YAMLFile
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -37,5 +38,33 @@ class GraphPaintTest : BasePlatformTestCase() {
             assertTrue(size.width > 200 && size.height > 100)
             File("build/graph-$name.png").also { it.parentFile.mkdirs() }.let { ImageIO.write(img, "png", it) }
         }
+    }
+
+    fun testDraggingANodeMovesItAndReportsOffsets() {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        c.setGraph(TektonModel.graph(project, p, f), keepSelection = false)
+        c.setZoom(1.0)
+        c.size = c.preferredSize
+        var reported: Map<String, com.laamella.tekton.analysis.Point>? = null
+        c.onOffsetsChanged = { reported = it }
+        val build = c.layout!!.nodes.first { it.node.id == "build" }
+        val s = com.intellij.ui.scale.JBUIScale.scale(1f)
+        val x = ((build.x + build.w / 2) * s).toInt()
+        val y = ((build.y + 10) * s).toInt()
+        fun send(id: Int, px: Int, py: Int) = c.dispatchEvent(
+            MouseEvent(c, id, 0, if (id == MouseEvent.MOUSE_RELEASED) 0 else MouseEvent.BUTTON1_DOWN_MASK, px, py, 1, false, MouseEvent.BUTTON1))
+        send(MouseEvent.MOUSE_PRESSED, x, y)
+        send(MouseEvent.MOUSE_DRAGGED, x + (40 * s).toInt(), y + (60 * s).toInt())
+        send(MouseEvent.MOUSE_RELEASED, x + (40 * s).toInt(), y + (60 * s).toInt())
+        val moved = c.layout!!.nodes.first { it.node.id == "build" }
+        assertTrue(kotlin.math.abs(build.x + 40 - moved.x) <= 1)
+        assertTrue(kotlin.math.abs(build.y + 60 - moved.y) <= 1)
+        assertEquals(c.offsets, reported)
+        // A drag is not a click: the selection is untouched. Resetting restores the automatic layout.
+        assertNull(c.selection)
+        c.setOffsets(emptyMap())
+        assertEquals(build, c.layout!!.nodes.first { it.node.id == "build" })
     }
 }

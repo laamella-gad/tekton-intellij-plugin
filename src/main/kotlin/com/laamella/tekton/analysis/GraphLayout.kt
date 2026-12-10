@@ -50,6 +50,45 @@ data class Rect(val x: Int, val y: Int, val w: Int, val h: Int)
 data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val width: Int, val height: Int,
                        val finallyBand: Rect?, val metrics: Metrics) {
     fun nodeAt(x: Int, y: Int) = nodes.lastOrNull { it.contains(x, y) }
+
+    /**
+     * This layout with nodes moved by the user ([offsets] by node id, in layout units). Offsets of
+     * nodes that are not in the layout are ignored. A moved node is painted on top; edges keep their
+     * waypoints only while both ends moved by the same amount, otherwise they run directly between
+     * the ports. The finally band grows to keep covering moved finally tasks.
+     */
+    fun moved(offsets: Map<String, Point>): GraphLayout {
+        val off = offsets.filter { (id, o) -> (o.x != 0 || o.y != 0) && nodes.any { it.node.id == id } }
+        if (off.isEmpty()) return this
+        fun of(id: String) = off[id] ?: Point(0, 0)
+        val boxes = nodes.map { b ->
+            val o = off[b.node.id] ?: return@map b
+            b.copy(x = b.x + o.x, y = b.y + o.y, wsLabelY = b.wsLabelY?.let { it + o.y },
+                ports = b.ports.map { it.copy(anchorX = it.anchorX + o.x, anchorY = it.anchorY + o.y, rowTop = it.rowTop + o.y) })
+        }.sortedBy { it.node.id in off }
+        val routes = edges.map { r ->
+            val a = of(r.edges.first().from.node)
+            val b = of(r.edges.first().to.node)
+            if (a == Point(0, 0) && b == Point(0, 0)) return@map r
+            val start = r.points.first().let { Point(it.x + a.x, it.y + a.y) }
+            val end = r.points.last().let { Point(it.x + b.x, it.y + b.y) }
+            val mids = if (a == b) r.points.subList(1, r.points.size - 1).map { Point(it.x + a.x, it.y + a.y) } else emptyList()
+            r.copy(points = listOf(start) + mids + end)
+        }
+        val band = finallyBand?.let { band ->
+            val fin = boxes.filter { (it.node as? TaskNode)?.isFinally == true }
+            if (fin.isEmpty()) band else {
+                val x1 = minOf(band.x, fin.minOf { it.x } - 14)
+                val y1 = minOf(band.y, fin.minOf { it.y } - 24)
+                val x2 = maxOf(band.x + band.w, fin.maxOf { it.x + it.w } + 14)
+                val y2 = maxOf(band.y + band.h, fin.maxOf { it.y + it.h } + 14)
+                Rect(x1, y1, x2 - x1, y2 - y1)
+            }
+        }
+        val w = maxOf(width, boxes.maxOf { it.x + it.w } + metrics.margin, band?.let { it.x + it.w + metrics.margin } ?: 0)
+        val h = maxOf(height, boxes.maxOf { it.y + it.h } + metrics.margin, band?.let { it.y + it.h + 6 } ?: 0)
+        return copy(nodes = boxes, edges = routes, width = w, height = h, finallyBand = band)
+    }
     fun portAt(x: Int, y: Int): Pair<NodeBox, PortBox>? {
         val n = nodeAt(x, y) ?: return null
         val p = n.ports.firstOrNull { y >= it.rowTop && y < it.rowTop + metrics.row &&

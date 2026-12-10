@@ -43,6 +43,16 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     var selection: Selection? = null
         private set
 
+    /** Automatic layout, before the user's moves. */
+    private var baseLayout: GraphLayout? = null
+
+    /** Node moves made by dragging, by node id, in layout units. */
+    var offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()
+        private set
+
+    /** Called after the user dropped a dragged node, with all offsets of this graph. */
+    var onOffsetsChanged: (Map<String, com.laamella.tekton.analysis.Point>) -> Unit = {}
+
     /** Called when the selection changes, with HTML for the info panel. */
     var onSelectionChanged: (String) -> Unit = {}
 
@@ -67,10 +77,24 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         addKeyListener(Keys())
     }
 
-    fun setGraph(g: PipelineGraph?, keepSelection: Boolean) {
+    fun setGraph(g: PipelineGraph?, keepSelection: Boolean, offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()) {
         graph = g
+        this.offsets = offsets
         if (!keepSelection || selection?.let { s -> g?.node(s.node) } == null) selection = null
         relayout()
+    }
+
+    /** Replaces the node moves, e.g. with none for "Reset Layout". */
+    fun setOffsets(o: Map<String, com.laamella.tekton.analysis.Point>) {
+        offsets = o
+        applyOffsets()
+    }
+
+    private fun applyOffsets() {
+        val old = layout
+        layout = baseLayout?.moved(offsets)
+        if (old?.width != layout?.width || old?.height != layout?.height) revalidate()
+        repaint()
     }
 
     fun setOptions(o: ViewOptions) {
@@ -93,7 +117,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
 
     private fun relayout() {
         val g = graph
-        layout = if (g == null) null else GraphLayouter.layout(g, options, measure())
+        baseLayout = if (g == null) null else GraphLayouter.layout(g, options, measure())
+        layout = baseLayout?.moved(offsets)
         updateHighlights()
         revalidate()
         repaint()
@@ -496,22 +521,39 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         menu.show(this, e.x, e.y)
     }
 
+    /**
+     * Dragging a node moves it (stored as an offset on top of the automatic layout); dragging empty
+     * space pans the view.
+     */
     private inner class Mouse : MouseAdapter() {
         private var dragStart: Point? = null
         private var viewStart: Point? = null
         private var dragged = false
+        private var dragNode: NodeBox? = null
+        private var nodeStart = com.laamella.tekton.analysis.Point(0, 0)
+        private var pressPoint = Point()
 
         override fun mousePressed(e: MouseEvent) {
             requestFocusInWindow()
             dragStart = e.locationOnScreen
             viewStart = (parent as? JViewport)?.viewPosition
             dragged = false
-            if (e.isPopupTrigger) popup(e)
+            dragNode = null
+            pressPoint = e.point
+            if (e.isPopupTrigger) { popup(e); return }
+            if (SwingUtilities.isLeftMouseButton(e)) {
+                val p = toLayout(e.point)
+                dragNode = baseLayout?.let { layout?.nodeAt(p.x, p.y) }
+                nodeStart = dragNode?.let { offsets[it.node.id] } ?: com.laamella.tekton.analysis.Point(0, 0)
+            }
         }
 
         override fun mouseReleased(e: MouseEvent) {
             if (e.isPopupTrigger) popup(e)
+            if (dragNode != null && dragged) onOffsetsChanged(offsets)
+            if (dragNode != null) cursor = Cursor.getDefaultCursor()
             dragStart = null
+            dragNode = null
         }
 
         private fun popup(e: MouseEvent) {
@@ -521,12 +563,23 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         }
 
         override fun mouseDragged(e: MouseEvent) {
-            val vp = parent as? JViewport ?: return
             val s = dragStart ?: return
-            val v = viewStart ?: return
+            val node = dragNode
+            if (node != null) {
+                if (abs(e.x - pressPoint.x) + abs(e.y - pressPoint.y) > 3) dragged = true
+                if (!dragged) return
+                cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+                // Component coordinates, so the node stays under the cursor while the view scrolls.
+                moveNode(node, nodeStart, ((e.x - pressPoint.x) / scale).toInt(), ((e.y - pressPoint.y) / scale).toInt())
+                scrollRectToVisible(Rectangle(e.x - JBUIScale.scale(20), e.y - JBUIScale.scale(20), JBUIScale.scale(40), JBUIScale.scale(40)))
+                return
+            }
+            // Screen coordinates for panning: the component itself moves under the cursor.
             val dx = e.locationOnScreen.x - s.x
             val dy = e.locationOnScreen.y - s.y
             if (abs(dx) + abs(dy) > 3) dragged = true
+            val vp = parent as? JViewport ?: return
+            val v = viewStart ?: return
             val maxX = max(0, width - vp.width)
             val maxY = max(0, height - vp.height)
             vp.viewPosition = Point((v.x - dx).coerceIn(0, maxX), (v.y - dy).coerceIn(0, maxY))
@@ -565,6 +618,16 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
                 parent?.parent?.dispatchEvent(SwingUtilities.convertMouseEvent(this@GraphComponent, e, parent.parent))
             }
         }
+    }
+
+    /** Moves [node] (as it was when the drag started, with offset [start]) by a layout-unit delta. */
+    private fun moveNode(node: NodeBox, start: com.laamella.tekton.analysis.Point, dx: Int, dy: Int) {
+        val base = baseLayout?.nodes?.firstOrNull { it.node.id == node.node.id } ?: return
+        // Keep the node inside the canvas, with room above for the finally band label.
+        val ox = (start.x + dx).coerceAtLeast(14 - base.x)
+        val oy = (start.y + dy).coerceAtLeast(24 - base.y)
+        offsets = offsets + (node.node.id to com.laamella.tekton.analysis.Point(ox, oy))
+        applyOffsets()
     }
 
     var onDrillDown: (Node) -> Unit = {}
