@@ -85,6 +85,41 @@ class GraphTest : BasePlatformTestCase() {
         assertTrue(g.edges.any { it.from == PortRef(WORKSPACES, "shared") && it.to == PortRef("writer", "shared") })
     }
 
+    fun testUntangleFollowsSourcePortOrder() {
+        val f = myFixture.addFileToProject("x.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: a
+                  taskSpec:
+                    results:
+                      - name: TEST_OUTPUT
+                      - name: STATUS
+                    steps:
+                      - image: alpine
+                - name: b
+                  params:
+                    - name: lonely
+                      value: x
+                    - name: status
+                      value: ${'$'}(tasks.a.results.STATUS)
+                    - name: test_output
+                      value: ${'$'}(tasks.a.results.TEST_OUTPUT)
+                  taskSpec:
+                    params:
+                      - name: lonely
+                      - name: status
+                      - name: test_output
+                    steps:
+                      - image: alpine
+        """.trimIndent()) as YAMLFile
+        val g = GraphLayouter.untangle(TektonModel.graph(project, PsiLoader.load(f).single().resource as Pipeline, f))
+        assertEquals(listOf("lonely", "test_output", "status"), (g.node("b") as TaskNode).inputs.map { it.name })
+    }
+
     fun testStagesPutFinallyLast() {
         val stages = graph().stages()
         assertEquals(listOf("fetch", "scan"), stages[0].map { it.id }.sorted())

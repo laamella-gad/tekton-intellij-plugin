@@ -69,7 +69,8 @@ object GraphLayouter {
     private class NodeItem(val node: Node, override val column: Int, override val order: Int) : Item
     private class Dummy(override val column: Int, override val order: Int) : Item
 
-    fun layout(graph: PipelineGraph, opts: ViewOptions, measure: TextMeasure, m: Metrics = Metrics()): GraphLayout {
+    fun layout(original: PipelineGraph, opts: ViewOptions, measure: TextMeasure, m: Metrics = Metrics()): GraphLayout {
+        val graph = untangle(original)
         // 1. Visible nodes and edges.
         val visible = graph.nodes.filter { n ->
             when (n) {
@@ -205,6 +206,38 @@ object GraphLayouter {
         val band = if (finCol >= 0) Rect(colX[finCol] - 14, 6, colWidth[finCol] + 28, height - 12) else null
 
         return GraphLayout(boxes.values.sortedBy { it.column }, out, width, height, band, m)
+    }
+
+    /**
+     * Reorders the connected input ports of each node to follow the order of their source ports,
+     * so two edges between the same pair of nodes do not cross just because the two tasks list
+     * them differently. Unconnected ports keep their declared slots.
+     */
+    internal fun untangle(graph: PipelineGraph): PipelineGraph {
+        val nodeIndex = graph.nodes.withIndex().associate { it.value.id to it.index }
+        val outIndex = graph.nodes.associate { n -> n.id to outputsOf(n).withIndex().associate { it.value.name to it.index } }
+        fun reorder(id: String, ports: List<Port>): List<Port> {
+            val keys = ports.associate { p ->
+                p.name to graph.edges.filter { it.to.node == id && it.to.port == p.name && it.kind != EdgeKind.WORKSPACE }
+                    .mapNotNull { e ->
+                        val n = nodeIndex[e.from.node] ?: return@mapNotNull null
+                        n * 100_000 + (outIndex[e.from.node]?.get(e.from.port) ?: 0)
+                    }.minOrNull()
+            }
+            val slots = ports.indices.filter { keys[ports[it].name] != null }
+            if (slots.size < 2) return ports
+            val sorted = slots.map { ports[it] }.sortedBy { keys[it.name] }
+            val out = ports.toMutableList()
+            slots.forEachIndexed { i, slot -> out[slot] = sorted[i] }
+            return out
+        }
+        return graph.copy(nodes = graph.nodes.map { n ->
+            when (n) {
+                is TaskNode -> n.copy(inputs = reorder(n.id, n.inputs))
+                is PipelineResultsNode -> n.copy(inputs = reorder(n.id, n.inputs))
+                else -> n
+            }
+        })
     }
 
     private fun mergeForCollapse(edges: List<Edge>, collapse: Boolean): List<List<Edge>> =
