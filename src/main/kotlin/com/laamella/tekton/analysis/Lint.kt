@@ -101,6 +101,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
      */
     fun taskBody(t: Task, extraParams: Set<String>, extraWs: Set<String>, standalone: Boolean) {
         dups(t.params.map { it.name to it.nameSource }, "param")
+        t.params.forEach(::objectDefault)
         dups(t.workspaces.map { it.name to it.nameSource }, "workspace")
         dups(t.results.map { it.name to it.nameSource }, "result")
         val params = t.params.map { it.name }.toSet() + extraParams
@@ -122,6 +123,33 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             val written = t.texts.any { it.text.contains("results.${r.name}.path") || it.text.contains("results/${r.name}") }
             if (!written) add("TKN-S014", Severity.WEAK, "Result '${r.name}' is never written", r.nameSource)
         }
+    }
+
+    /** S004: a value passed for [decl] has the wrong type, or lacks keys of an object param. */
+    fun paramValue(decl: ParamSpec, pv: ParamValue) {
+        val given = when (val v = pv.value) {
+            is Value.Str -> if (v.text.contains("$(")) null else ParamType.STRING
+            is Value.Arr -> ParamType.ARRAY
+            is Value.Obj -> ParamType.OBJECT
+        }
+        if (given != null && given != decl.type)
+            add("TKN-S004", Severity.ERROR, "Param '${pv.name}' is ${decl.type.name.lowercase()} but gets ${given.name.lowercase()}", pv.source)
+        else missingKeys(decl, pv.value)?.let {
+            add("TKN-S004", Severity.ERROR, "Param '${pv.name}' lacks key(s) $it", pv.source)
+        }
+    }
+
+    /** S004: an object default must provide every key under `properties`. */
+    fun objectDefault(decl: ParamSpec) {
+        val d = decl.default ?: return
+        missingKeys(decl, d)?.let { add("TKN-S004", Severity.ERROR, "Default of param '${decl.name}' lacks key(s) $it", d.source) }
+    }
+
+    /** Keys of [decl]'s `properties` missing from [v], quoted and joined; null when none or not applicable. */
+    fun missingKeys(decl: ParamSpec, v: Value): String? {
+        if (decl.type != ParamType.OBJECT || v !is Value.Obj) return null
+        val missing = (decl.properties ?: return null).filter { it !in v.entries }
+        return if (missing.isEmpty()) null else missing.joinToString(", ") { "'$it'" }
     }
 
     fun nearMisses(text: Text, params: Set<String>) {
@@ -152,6 +180,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             r.workspaces.filter { b -> p.workspaces.none { it.name == b.name } }.forEach {
                 add("TKN-S015", Severity.WARNING, "Pipeline '${p.name}' declares no workspace '${it.name}'", it.nameSource)
             }
+            val declared = p.params.filter { !it.implicit }.associateBy { it.name }
+            for (pv in r.params) declared[pv.name]?.let { paramValue(it, pv) }
             if (r.pipelineSpec != null) PipelineChecker(p).check()
         }
         timeouts(r)
@@ -196,6 +226,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         fun check() {
             dups(p.allTasks.map { it.name to it.nameSource }, "task")
             dups(p.params.filter { !it.implicit }.map { it.name to it.nameSource }, "param")
+            p.params.filter { !it.implicit }.forEach(::objectDefault)
             dups(p.workspaces.map { it.name to it.nameSource }, "workspace")
             p.allTasks.forEach(::task)
             results()
@@ -295,16 +326,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             if (!embedded) (pt.params + matrixParams).filter { it.name !in declared }.forEach {
                 add("TKN-S003", Severity.WARNING, "$what declares no param '${it.name}'", it.nameSource)
             }
-            for (pv in pt.params) {
-                val decl = declared[pv.name] ?: continue
-                val given = when (val v = pv.value) {
-                    is Value.Str -> if (v.text.contains("$(")) null else ParamType.STRING
-                    is Value.Arr -> ParamType.ARRAY
-                    is Value.Obj -> ParamType.OBJECT
-                }
-                if (given != null && given != decl.type)
-                    add("TKN-S004", Severity.ERROR, "Param '${pv.name}' is ${decl.type.name.lowercase()} but gets ${given.name.lowercase()}", pv.source)
-            }
+            for (pv in pt.params) declared[pv.name]?.let { paramValue(it, pv) }
             val bound = pt.workspaces.map { it.name }.toSet()
             t.workspaces.filter { !it.optional && it.name !in bound && !(embedded && it.name in ws) }.forEach {
                 add("TKN-S006", Severity.ERROR, "$what needs workspace '${it.name}', which is not bound", pt.nameSource)

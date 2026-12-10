@@ -53,6 +53,8 @@ data class ParamSpec(
     val nameSource: SourceRef = source,
     /** Not written in YAML: propagated from a PipelineRun into its embedded spec. */
     val implicit: Boolean = false,
+    /** Keys under `properties` of an object param; null when absent (any keys allowed). */
+    val properties: List<String>? = null,
 )
 
 data class ParamValue(val name: String, val value: Value, val source: SourceRef, val nameSource: SourceRef = source)

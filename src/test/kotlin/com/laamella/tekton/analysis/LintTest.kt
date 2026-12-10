@@ -229,6 +229,81 @@ class LintTest : BasePlatformTestCase() {
         assertNull(Lint.parseDuration("1 hour"))
     }
 
+    fun testObjectParamKeys() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              params:
+                - name: git
+                  type: object
+                  properties:
+                    url: {}
+                    commit: {}
+                - name: loose
+                  type: object
+                - name: def
+                  properties:
+                    a: {}
+                    b: {}
+                  default:
+                    a: "1"
+              steps:
+                - image: alpine
+                  script: echo $(params.git.url) $(params.git.commit) $(params.loose.x) $(params.def.a)
+            ---
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              name: run
+            spec:
+              params:
+                - name: repo
+                  value:
+                    url: https://example.com
+              pipelineSpec:
+                params:
+                  - name: repo
+                    type: object
+                    properties:
+                      url: {}
+                      revision: {}
+                tasks:
+                  - name: partial
+                    taskRef:
+                      name: t
+                    params:
+                      - name: git
+                        value:
+                          url: $(params.repo.url)
+                      - name: loose
+                        value:
+                          anything: x
+                  - name: full
+                    taskRef:
+                      name: t
+                    params:
+                      - name: git
+                        value:
+                          url: $(params.repo.url)
+                          commit: $(params.repo.revision)
+                          extra: ignored
+                      - name: loose
+                        value: $(params.repo[*])
+        """)
+        assertEquals(
+            setOf(
+                "[S004] Default of param 'def' lacks key(s) 'b'",
+                "[S004] Param 'git' lacks key(s) 'commit'",
+                "[S004] Param 'repo' lacks key(s) 'revision'",
+            ),
+            fs.filter { it.ruleId == "TKN-S004" }.map { "[S004] ${it.message}" }.toSet(),
+        )
+        assertEquals(3, fs.count { it.ruleId == "TKN-S004" })
+    }
+
     fun testNearMissesInScriptsAndParams() {
         val fs = lint("""
             apiVersion: tekton.dev/v1

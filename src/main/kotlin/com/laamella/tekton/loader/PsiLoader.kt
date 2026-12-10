@@ -221,6 +221,7 @@ object PsiLoader {
                 description = m.str("description"),
                 source = src(m),
                 nameSource = keySrc(m, "name") ?: src(m),
+                properties = m.map("properties")?.keyValues?.map { it.keyText },
             )
         }
 
