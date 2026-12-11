@@ -59,11 +59,13 @@ object Lint {
     fun isDnsLabel(s: String) = s.length <= 63 && LABEL.matches(s)
     fun isDnsSubdomain(s: String) = s.length <= 253 && SUBDOMAIN.matches(s)
 
-    private val DURATION_PART = Regex("""(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)""")
+    private val DURATION_PART = Regex("""(\d+\.?\d*|\.\d+)(ns|us|µs|μs|ms|s|m|h)""")
 
-    /** Go `time.ParseDuration`, in seconds; null when malformed. */
+    /** Go `time.ParseDuration`, in seconds (negative when signed so); null when malformed. */
     fun parseDuration(s: String): Double? {
-        val t = s.trim()
+        var t = s.trim()
+        val sign = if (t.startsWith("-")) -1.0 else 1.0
+        if (t.startsWith("-") || t.startsWith("+")) t = t.substring(1)
         if (t == "0") return 0.0
         var pos = 0
         var total = 0.0
@@ -71,11 +73,11 @@ object Lint {
             val m = DURATION_PART.matchAt(t, pos) ?: return null
             val n = m.groupValues[1].toDouble()
             total += n * when (m.groupValues[2]) {
-                "h" -> 3600.0; "m" -> 60.0; "s" -> 1.0; "ms" -> 1e-3; "us", "µs" -> 1e-6; else -> 1e-9
+                "h" -> 3600.0; "m" -> 60.0; "s" -> 1.0; "ms" -> 1e-3; "us", "µs", "μs" -> 1e-6; else -> 1e-9
             }
             pos = m.range.last + 1
         }
-        return if (pos == 0) null else total
+        return if (pos == 0) null else sign * total
     }
 }
 
@@ -87,15 +89,15 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     fun resource(r: TektonResource) {
         if (r.apiVersion == "tekton.dev/v1beta1" && r.kind in Lint.V1_KINDS)
             add("TKN-S019", Severity.WARNING, "tekton.dev/v1beta1 is deprecated; use tekton.dev/v1", r.nameSource)
+        // Triggers still serves v1alpha1; v1beta1 is its stored version.
         if (r.apiVersion == "triggers.tekton.dev/v1alpha1")
-            add("TKN-S019", Severity.WARNING, "triggers.tekton.dev/v1alpha1 is deprecated; use triggers.tekton.dev/v1beta1", r.nameSource)
+            add("TKN-S019", Severity.WEAK, "triggers.tekton.dev/v1beta1 is the current version of this API", r.nameSource)
         if (r.kind == "ClusterTask")
-            add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", r.nameSource)
-        r.pipelineResources.forEach {
-            add("TKN-S019", Severity.WARNING, "PipelineResources were removed in Tekton v1", it)
-        }
-        if (r.name != "(unnamed)" && "$(" !in r.name && !Lint.isDnsSubdomain(r.name.removeSuffix("-")))
-            add("TKN-S011", Severity.ERROR, "'${r.name}' is not a valid Kubernetes name (lowercase letters, digits, '-' and '.')", r.nameSource)
+            add("TKN-S019", Severity.ERROR, CLUSTER_TASK_REMOVED, r.nameSource)
+        r.pipelineResources.forEach { pipelineResources(r.apiVersion, it) }
+        // Tekton's webhook caps resource names at 63 characters (validate.ObjectMetadata).
+        if (r.name != "(unnamed)" && "$(" !in r.name && !(Lint.isDnsSubdomain(r.name.removeSuffix("-")) && r.name.length <= 63))
+            add("TKN-S011", Severity.ERROR, "'${r.name}' is not a valid Tekton name (lowercase letters, digits, '-' and '.', max 63)", r.nameSource)
         when (r) {
             is Task -> taskBody(r, emptySet(), emptySet(), standalone = true)
             is Pipeline -> PipelineChecker(r).check()
@@ -110,6 +112,12 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         }
     }
 
+    /** v1beta1 admission rejects `resources` (ErrDisallowedFields); v1 has no such field at all. */
+    fun pipelineResources(apiVersion: String, src: SourceRef) {
+        if (apiVersion == "tekton.dev/v1beta1") add("TKN-S019", Severity.ERROR, "PipelineResources were removed; Tekton rejects 'resources'", src)
+        else add("TKN-S019", Severity.WARNING, "PipelineResources were removed; 'resources' is not a Tekton v1 field", src)
+    }
+
     // ---- Triggers (TKN-S025..S027) ----
 
     /** S025 on the template's own params; S026: the runs in `resourcetemplates` get every rule. */
@@ -120,7 +128,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             else if (rt.apiVersion == null) add("TKN-S025", Severity.ERROR, "A resource template needs an apiVersion", rt.source)
             rt.resource?.let { resource(it) }
         }
-        dups(tt.params.map { it.name to it.nameSource }, "param")
+        // Triggers does not reject duplicate template params; the last value wins.
+        dups(tt.params.map { it.name to it.nameSource }, "param", Severity.WARNING)
         val declared = tt.params.map { it.name }.toSet()
         val used = HashSet<String>()
         for (t in tt.texts) if (t.path.startsWith("resourcetemplates")) for (m in TT_PARAM.findAll(t.text)) {
@@ -187,7 +196,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             add("TKN-S027", Severity.WARNING, "$what declares no param '${it.first}'", it.second)
         }
         if (complete) template.params.filter { d -> d.default == null && provided.none { it.first == d.name } }.forEach {
-            add("TKN-S027", Severity.ERROR, "Template param '${it.name}' has no default and no binding provides it", tpl.refSource)
+            // Triggers only logs this and creates the resource with $(tt.params.x) left in it (sink.go).
+            add("TKN-S027", Severity.WARNING, "Template param '${it.name}' has no default and no binding provides it; it stays unreplaced", tpl.refSource)
         }
     }
 
@@ -213,12 +223,11 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             }
             is Ref.Local -> {
                 if (why is Unresolved.Failed) return s001(Severity.WARNING, "$what '${anyRef.name}': ${why.message}")
+                // A ClusterTask ref gets TKN-S019: the kind no longer exists.
+                if (anyRef.kind == "ClusterTask") return
                 val other = anyRef.version?.let { ctx.resolver.resolve(anyRef.copy(version = null), wantPipeline) }
-                // ClusterTasks live in the cluster, never in a repository.
-                val cluster = anyRef.kind == "ClusterTask"
-                s001(if (ctx.lenient || cluster) Severity.WARNING else Severity.ERROR,
+                s001(if (ctx.lenient) Severity.WARNING else Severity.ERROR,
                     if (other != null) "$what '${anyRef.name}' version ${anyRef.version} not found in the project or task sources"
-                    else if (cluster) "ClusterTask '${anyRef.name}' is not in the project; it must exist in the cluster"
                     else "$what '${anyRef.name}' not found in the project or task sources")
             }
         }
@@ -230,7 +239,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     fun stepAction(sa: StepAction) {
         dups(sa.params.map { it.name to it.nameSource }, "param")
         sa.params.forEach(::objectDefault)
-        dups(sa.results.map { it.name to it.nameSource }, "result")
+        dups(sa.results.map { it.name to it.nameSource }, "result", Severity.WARNING)
         if ("image" !in sa.keys) add("TKN-S021", Severity.ERROR, "A StepAction needs an image", sa.nameSource)
         if ("script" in sa.keys) sa.keys["command"]?.let { add("TKN-S021", Severity.ERROR, "A StepAction cannot have both script and command", it) }
         val params = sa.params.map { it.name }.toSet()
@@ -288,17 +297,21 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         dups(t.params.map { it.name to it.nameSource }, "param")
         t.params.filter { it.name !in passed }.forEach(::objectDefault)
         dups(t.workspaces.map { it.name to it.nameSource }, "workspace")
-        dups(t.results.map { it.name to it.nameSource }, "result")
+        dups(t.results.map { it.name to it.nameSource }, "result", Severity.WARNING)
         val params = t.params.map { it.name }.toSet() + extraParams
         val ws = t.workspaces.map { it.name }.toSet() + extraWs
         // Pipelines-as-Code inlines standalone Tasks, so they receive pipeline params and workspaces.
         val paramSeverity = if (ctx.lenient && standalone) Severity.WARNING else Severity.ERROR
         for (text in t.texts) {
+            // Tekton's webhook checks param refs in steps only; elsewhere an unknown one stays literal.
+            val inSteps = text.path.startsWith("steps.")
             for (ref in VarRefs.find(text.text)) when (ref) {
                 is VarRef.Param -> if (ref.name !in params)
-                    add("TKN-S005", paramSeverity, "Param '${ref.name}' is not declared", text.source, ref.text)
+                    add("TKN-S005", if (inSteps) paramSeverity else Severity.WARNING,
+                        "Param '${ref.name}' is not declared" + if (inSteps) "" else "; Tekton leaves it unreplaced", text.source, ref.text)
+                // Tekton never checks workspace refs: an unknown one stays literal.
                 is VarRef.Workspace -> if (ref.name !in ws)
-                    add("TKN-S020", paramSeverity, "Workspace '${ref.name}' is not declared", text.source, ref.text)
+                    add("TKN-S020", Severity.WARNING, "Workspace '${ref.name}' is not declared; Tekton leaves it unreplaced", text.source, ref.text)
                 else -> {}
             }
             nearMisses(text, params)
@@ -322,9 +335,13 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             is Value.Arr -> ParamType.ARRAY
             is Value.Obj -> ParamType.OBJECT
         }
+        // Tekton completes a passed object with the keys of the param's default (MissingKeysObjectParamNames).
+        val v0 = pv.value
+        val dv = decl.default
+        val merged = if (v0 is Value.Obj && dv is Value.Obj) v0.copy(entries = dv.entries + v0.entries) else v0
         if (given != null && given != decl.type)
             add("TKN-S004", Severity.ERROR, "Param '${pv.name}' is ${decl.type.name.lowercase()} but gets ${given.name.lowercase()}", pv.source)
-        else missingKeys(decl, pv.value)?.let {
+        else missingKeys(decl, merged)?.let {
             add("TKN-S004", Severity.ERROR, "Param '${pv.name}' lacks key(s) $it", pv.source)
         }
         val v = pv.value as? Value.Obj ?: return
@@ -338,10 +355,12 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         }
     }
 
-    /** S004: an object default must provide every key under `properties`. */
+    /** S004: an object default without every key under `properties`; admitted, but a run that passes nothing fails. */
     fun objectDefault(decl: ParamSpec) {
         val d = decl.default ?: return
-        missingKeys(decl, d)?.let { add("TKN-S004", Severity.ERROR, "Default of param '${decl.name}' lacks key(s) $it", d.source) }
+        missingKeys(decl, d)?.let {
+            add("TKN-S004", Severity.WARNING, "Default of param '${decl.name}' lacks key(s) $it; a run must pass them", d.source)
+        }
     }
 
     /** Keys of [decl]'s `properties` missing from [v], quoted and joined; null when none or not applicable. */
@@ -359,14 +378,16 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         fun uses(param: String, key: String) = param in whole || (param to key) in keys
     }
 
-    fun nearMisses(text: Text, params: Set<String>) {
-        for (n in VarRefs.nearMisses(text.text, params, isScript = text.key == "script"))
+    /** [flagged]: `$(...)` texts already reported as errors, so no near-miss hint repeats them. */
+    fun nearMisses(text: Text, params: Set<String>, flagged: Set<String> = emptySet()) {
+        for (n in VarRefs.nearMisses(text.text, params, isScript = text.key == "script")) if (n.text !in flagged)
             add("TKN-S028", if (n.weak) Severity.WEAK else Severity.WARNING, n.message, text.source, n.text)
     }
 
-    fun dups(items: List<Pair<String, SourceRef>>, what: String) {
+    /** S010 is an error where Tekton rejects duplicates (tasks, params, workspaces); results and template params pass. */
+    fun dups(items: List<Pair<String, SourceRef>>, what: String, severity: Severity = Severity.ERROR) {
         items.groupBy { it.first }.filter { it.key.isNotEmpty() && it.value.size > 1 }.forEach { (name, all) ->
-            all.drop(1).forEach { add("TKN-S010", Severity.ERROR, "Duplicate $what '$name'", it.second) }
+            all.drop(1).forEach { add("TKN-S010", severity, "Duplicate $what '$name'", it.second) }
         }
     }
 
@@ -379,7 +400,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         if (p == null && r.pipelineSpec == null && ref != null && "$(" !in ref.name)
             add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR, "Pipeline '${ref.name}' not found in the project", ref.source)
         if (p != null) {
-            p.params.filter { it.default == null }.forEach {
+            p.params.filter { d -> d.default == null && r.params.none { it.name == d.name } }.forEach {
                 add("TKN-S015", Severity.ERROR, "PipelineRun does not pass required param '${it.name}'", r.nameSource)
             }
             p.workspaces.filter { w -> !w.optional && r.workspaces.none { it.name == w.name } }.forEach {
@@ -402,6 +423,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     fun taskRun(r: TaskRun) {
         // A TaskRun runs a ClusterTask or else a Task, whatever the kind's spelling (`kind: task`).
         val ref = (r.taskRef as? Ref.Local)?.let { if (it.kind == "ClusterTask") it else it.copy(kind = "Task") } ?: r.taskRef
+        if ((ref as? Ref.Local)?.kind == "ClusterTask") add("TKN-S019", Severity.ERROR, CLUSTER_TASK_REMOVED, ref.source)
         val t = r.taskSpec ?: ref?.let { ctx.resolver.resolve(it, false) as? Task }
         if (t == null) {
             if (ref != null && !(ref is Ref.Local && "$(" in ref.name)) unresolved(ref, false)
@@ -417,26 +439,35 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         }
         val declared = t.params.associateBy { it.name }
         val used = KeyUse(t.texts.map { it.text })
-        for (pv in r.params) declared[pv.name]?.let { d ->
-            // Tekton merges a passed object with the param's default before checking its keys.
-            val v = pv.value
-            val dv = d.default
-            paramValue(d, if (v is Value.Obj && dv is Value.Obj) pv.copy(value = v.copy(entries = dv.entries + v.entries)) else pv, used)
-        }
+        for (pv in r.params) declared[pv.name]?.let { paramValue(it, pv, used) }
     }
 
+    /** As pipelinerun_validation.go: an unset pipeline timeout defaults to 1h; "0" means no timeout. */
     fun timeouts(r: PipelineRun) {
         fun d(k: String): Double? = r.timeouts[k]?.let { t ->
-            Lint.parseDuration(t.text) ?: run {
-                add("TKN-S018", Severity.ERROR, "'${t.text}' is not a duration (e.g. 1h30m)", t.source); null
+            when (val v = Lint.parseDuration(t.text)) {
+                null -> { add("TKN-S018", Severity.ERROR, "'${t.text}' is not a duration (e.g. 1h30m)", t.source); null }
+                else -> if (v < 0) { add("TKN-S018", Severity.ERROR, "Timeout '${t.text}' must not be negative", t.source); null } else v
             }
         }
         val pipe = d("pipeline")
         val tasks = d("tasks")
         val fin = d("finally")
-        if (pipe != null && pipe > 0 && (tasks ?: 0.0) + (fin ?: 0.0) > pipe) {
-            val at = r.timeouts["tasks"] ?: r.timeouts["finally"] ?: return
-            add("TKN-S018", Severity.ERROR, "timeouts: tasks + finally exceed the pipeline timeout", at.source)
+        if (tasks == null && fin == null) return
+        val limit = pipe ?: 3600.0
+        val what = if (pipe == null) "the default pipeline timeout (1h)" else "the pipeline timeout"
+        for ((k, v) in listOf("tasks" to tasks, "finally" to fin)) {
+            val src = r.timeouts[k]?.source ?: continue
+            when {
+                v == null || limit == 0.0 -> {}
+                v == 0.0 -> add("TKN-S018", Severity.ERROR, "timeouts.$k: no timeout is not allowed when $what is set", src)
+                v > limit -> add("TKN-S018", Severity.ERROR, "timeouts.$k exceeds $what", src)
+            }
+        }
+        // Tekton checks the sum even when the pipeline has no timeout.
+        if (tasks != null && fin != null && tasks + fin > limit) {
+            val at = r.timeouts["tasks"] ?: return
+            add("TKN-S018", Severity.ERROR, "timeouts: tasks + finally exceed $what", at.source)
         }
     }
 
@@ -482,11 +513,11 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             if (pt.targetKeys.size != 1)
                 add("TKN-S012", Severity.ERROR, "A pipeline task needs exactly one of taskRef, taskSpec, pipelineRef, pipelineSpec" +
                     (if (pt.targetKeys.isEmpty()) "" else " (has ${pt.targetKeys.joinToString()})"), pt.nameSource)
-            pt.pipelineResources.forEach { add("TKN-S019", Severity.WARNING, "PipelineResources were removed in Tekton v1", it) }
+            pt.pipelineResources.forEach { pipelineResources(p.apiVersion, it) }
             val anyRef = (pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref
             val ref = anyRef as? Ref.Local
             if (ref?.kind == "ClusterTask")
-                add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", ref.source)
+                add("TKN-S019", Severity.ERROR, CLUSTER_TASK_REMOVED, ref.source)
             val target = target(pt)
             if (anyRef != null && target == null) unresolved(anyRef, pt.target is TaskTarget.PipelineByRef)
             (pt.target as? TaskTarget.Custom)?.let(::custom)
@@ -501,11 +532,11 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                     paramsAndWorkspaces(pt, if (embedded) "The pipeline spec" else "Pipeline '${target.name}'",
                         target.params.filter { !it.implicit }, target.workspaces.filter { !it.implicit }, null, embedded)
                     // TKN-S023: Tekton rejects pipelineRef/pipelineSpec unless enable-api-fields is alpha.
-                    add("TKN-S023", Severity.WEAK, "Pipelines-in-Pipelines is an alpha feature (needs enable-api-fields: alpha)", pt.nameSource)
+                    add("TKN-S023", Severity.WARNING, PIP_ALPHA, pt.nameSource)
                     if (pt.target is TaskTarget.PipelineByRef) pipelineCycle(pt, target)
                 }
                 else -> if (pt.target is TaskTarget.PipelineByRef || pt.target is TaskTarget.InlinePipeline)
-                    add("TKN-S023", Severity.WEAK, "Pipelines-in-Pipelines is an alpha feature (needs enable-api-fields: alpha)", pt.nameSource)
+                    add("TKN-S023", Severity.WARNING, PIP_ALPHA, pt.nameSource)
             }
             pt.workspaces.forEach { b ->
                 if (b.workspace != null && b.workspace !in ws)
@@ -515,6 +546,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             val matrixNames = ((pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList()) + pt.params).map { it.name }.toSet()
             val targetWs = (target as? Task)?.workspaces?.map { it.name }?.toSet()
             for (text in pt.texts) {
+                val flagged = variablePrefixes(text)
                 val inDisplay = text.path == "displayName" || MATRIX_INCLUDE_NAME.matches(text.path)
                 for (r in VarRefs.find(text.text)) when {
                     r is VarRef.Param && inDisplay && r.name in matrixNames -> {}
@@ -522,10 +554,10 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                     // the Task, so it names the Task's workspace (unknown when the Task is unresolved).
                     r is VarRef.Workspace && r.attr != "bound" && text.path.startsWith("params.") ->
                         if (targetWs != null && r.name !in targetWs && r.name !in ws)
-                            add("TKN-S020", Severity.ERROR, "Workspace '${r.name}' is declared neither by the task nor the pipeline", text.source, r.text)
-                    else -> pipelineRef(r, text.source, pt, inResults = false)
+                            add("TKN-S020", Severity.WARNING, "Workspace '${r.name}' is declared neither by the task nor the pipeline; Tekton leaves it unreplaced", text.source, r.text)
+                    else -> pipelineRef(r, text.source, pt, inResults = false, checked = PIPELINE_CHECKED.matches(text.path))
                 }
-                nearMisses(text, params)
+                nearMisses(text, params, flagged)
             }
             (pt.target as? TaskTarget.InlineTask)?.spec?.let { spec ->
                 val passed = pt.params.map { it.name } + (pt.matrix?.params ?: emptyList()).map { it.name } +
@@ -589,14 +621,36 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             }
         }
 
+        /**
+         * TKN-S028 as Tekton's validateVarSubstitutionExpressions: in pipeline task params, when
+         * expressions and matrix params, every `$(...)` must start with a known prefix. Returns the
+         * texts reported.
+         */
+        fun variablePrefixes(text: Text): Set<String> {
+            if (!PIPELINE_CHECKED.matches(text.path) || text.path.endsWith(".cel")) return emptySet()
+            val out = HashSet<String>()
+            for (m in VAR_SUBSTITUTION.findAll(text.text)) {
+                val f = m.value.removePrefix("$(").removeSuffix(")").split(".", limit = 3)
+                val two = if (f.size > 1) f[0] + "." + f[1] else null
+                val ok = f[0] in VALID_PREFIXES || (two != null && two in VALID_PREFIXES && (two != "tt.params" || (f.size > 2 && f[2].isNotEmpty())))
+                if (ok) continue
+                out += m.value
+                add("TKN-S028", Severity.ERROR, "Invalid variable reference '${m.value}': it must start with params, tasks, finally, " +
+                    "context, workspaces, results or tt.params (a shell variable is written \${VAR})", text.source, m.value)
+            }
+            return out
+        }
+
         fun whens(pt: PipelineTask) {
             for (w in pt.whenExprs) {
                 if (w.cel != null) {
                     if (w.input.isNotEmpty() || w.operator.isNotEmpty() || w.values.isNotEmpty())
                         add("TKN-S016", Severity.ERROR, "A when expression with cel cannot also have input, operator or values", w.source)
+                    // when_validation.go: rejected unless the feature flag is on (default off).
+                    else add("TKN-S016", Severity.WARNING, "cel in a when expression needs the enable-cel-in-whenexpression feature flag", w.source)
                 } else {
+                    // An empty input is fine (when_validation.go rejects only an expression with nothing set).
                     val problems = listOfNotNull(
-                        "input is missing".takeIf { w.input.isEmpty() },
                         "operator must be 'in' or 'notin'".takeIf { w.operator != "in" && w.operator != "notin" },
                         "values must not be empty".takeIf { w.values.isEmpty() },
                     )
@@ -608,6 +662,9 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         fun matrix(pt: PipelineTask) {
             val m = pt.matrix ?: return
             val passed = pt.params.map { it.name }.toSet()
+            // validateParameterInOneOfMatrixOrParams: matrix.include params count too.
+            for (ip in m.include) if (ip.name in passed)
+                add("TKN-S017", Severity.ERROR, "Param '${ip.name}' is in both params and matrix.include", ip.nameSource)
             for (mp in m.params) {
                 if (mp.name in passed) add("TKN-S017", Severity.ERROR, "Param '${mp.name}' is in both params and matrix", mp.nameSource)
                 val v = mp.value
@@ -635,21 +692,28 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             tWorkspaces.filter { !it.optional && it.name !in bound && !(embedded && it.name in ws) }.forEach {
                 add("TKN-S006", Severity.ERROR, "$what needs workspace '${it.name}', which is not bound", pt.nameSource)
             }
+            // A Task fails its TaskRun on an undeclared binding (workspace.ValidateBindings).
+            val sev = if (pt.target is TaskTarget.TaskByRef) Severity.ERROR else Severity.WARNING
             if (!embedded) pt.workspaces.filter { b -> tWorkspaces.none { it.name == b.name } }.forEach {
-                add("TKN-S006", Severity.WARNING, "$what declares no workspace '${it.name}'", it.nameSource)
+                add("TKN-S006", sev, "$what declares no workspace '${it.name}'", it.nameSource)
             }
         }
 
         /** A ref in pipeline scope: in a pipeline task ([from]) or a pipeline result. */
-        fun pipelineRef(r: VarRef, src: SourceRef, from: PipelineTask?, inResults: Boolean, resultRule: String = "TKN-S007") {
+        /** [checked]: Tekton validates param refs here (pipeline task params, matrix, when; pipeline results). */
+        fun pipelineRef(r: VarRef, src: SourceRef, from: PipelineTask?, inResults: Boolean, resultRule: String = "TKN-S007", checked: Boolean = true) {
             when (r) {
                 is VarRef.Param -> if (r.name !in params)
-                    add("TKN-S005", Severity.ERROR, "Pipeline param '${r.name}' is not declared", src, r.text)
+                    add("TKN-S005", if (checked) Severity.ERROR else Severity.WARNING,
+                        "Pipeline param '${r.name}' is not declared" + if (checked) "" else "; Tekton leaves it unreplaced", src, r.text)
                 is VarRef.Workspace -> if (r.name !in ws)
-                    add("TKN-S020", Severity.ERROR, "Pipeline workspace '${r.name}' is not declared", src, r.text)
+                    add("TKN-S020", Severity.WARNING, "Pipeline workspace '${r.name}' is not declared; Tekton leaves it unreplaced", src, r.text)
                 is VarRef.TaskStatus -> {
                     if (r.task != null && r.task !in byName)
                         add("TKN-S007", Severity.ERROR, "No pipeline task '${r.task}'", src, r.text)
+                    // Only tasks (not finally tasks) have a status to read (pipeline_validation.go).
+                    else if (r.task != null && r.task in finallyNames)
+                        add("TKN-S007", Severity.ERROR, "Finally task '${r.task}' has no status to read; only tasks do", src, r.text)
                     else if (from != null && from.name !in finallyNames)
                         add("TKN-S007", Severity.ERROR, "Task status is only available in finally tasks", src, r.text)
                 }
@@ -680,7 +744,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         }
 
         fun results() {
-            dups(p.results.map { it.name to it.source }, "result")
+            dups(p.results.map { it.name to it.source }, "result", Severity.WARNING)
             for (res in p.results) {
                 val strings = res.value.strings()
                 val refs = strings.flatMap { s -> VarRefs.find(s.text).map { s to it } }
@@ -742,6 +806,15 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         /** As Tekton Triggers matches template params (`paramsRegexp`). */
         val TT_PARAM = Regex("""\$\(tt\.params\.([_a-zA-Z][_a-zA-Z0-9.-]*)\)""")
         val API_VERSION = Regex("[^/]+/[^/]+")
+
+        const val CLUSTER_TASK_REMOVED = "ClusterTask was removed from Tekton Pipelines; use a Task with the cluster resolver"
+        const val PIP_ALPHA = "Pipelines-in-Pipelines needs the enable-api-fields: alpha feature flag (default: beta, which rejects it)"
+
+        /** Where Tekton's webhook validates `$(...)` in a pipeline task. */
+        val PIPELINE_CHECKED = Regex("""(params|when|matrix\.params|matrix\.include\.\d+\.params)\..*""")
+        /** resultref.go variableSubstitutionFormat. */
+        val VAR_SUBSTITUTION = Regex("""\$\([_a-zA-Z0-9.-]+(\.[_a-zA-Z0-9.-]+)*(\[([0-9]+|\*)])?\)""")
+        val VALID_PREFIXES = setOf("params", "tasks", "finally", "context", "workspaces", "results", "tt.params")
 
         val STEP_REF_FORBIDDEN = listOf("image", "command", "args", "script", "workingDir", "env", "volumeMounts", "results")
     }

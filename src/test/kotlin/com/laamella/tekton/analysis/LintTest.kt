@@ -102,7 +102,7 @@ class LintTest : BasePlatformTestCase() {
     fun testTaskScope() {
         val fs = lint(task + "\n")
         assertEquals(listOf("Param 'nope' is not declared"), fs.of("TKN-S005"))
-        assertEquals(listOf("Workspace 'other' is not declared"), fs.of("TKN-S020"))
+        assertEquals(listOf("Workspace 'other' is not declared; Tekton leaves it unreplaced"), fs.of("TKN-S020"))
         assertEquals(listOf("Result 'unused' is never written"), fs.of("TKN-S014"))
         assertEquals("$(params.nope)", fs.first { it.ruleId == "TKN-S005" }.refText)
     }
@@ -296,12 +296,13 @@ class LintTest : BasePlatformTestCase() {
         """)
         assertEquals(
             setOf(
-                "[S004] Default of param 'def' lacks key(s) 'b'",
                 "[S004] Param 'git' lacks key(s) 'commit'",
                 "[S004] Param 'repo' lacks key(s) 'revision'",
             ),
             fs.filter { it.ruleId == "TKN-S004" && it.severity == Severity.ERROR }.map { "[S004] ${it.message}" }.toSet(),
         )
+        // Admitted by Tekton; only a run that passes nothing for 'def' fails.
+        assertTrue(fs.any { it.severity == Severity.WARNING && it.message == "Default of param 'def' lacks key(s) 'b'; a run must pass them" })
         assertEquals(
             setOf(
                 "TKN-S004 WARNING Key 'extra' is not declared in the properties of param 'git', so it is unused",
@@ -365,8 +366,8 @@ class LintTest : BasePlatformTestCase() {
                       include:
                         - name: "Browser: $(params.browser)"
                           params:
-                            - name: browser
-                              value: chrome
+                            - name: platform
+                              value: mac
                     params:
                       - name: browser
                         value: firefox
@@ -388,7 +389,7 @@ class LintTest : BasePlatformTestCase() {
                         workspace: src
         """)
         assertEquals(
-            listOf("TKN-S020 Workspace 'nope' is declared neither by the task nor the pipeline"),
+            listOf("TKN-S020 Workspace 'nope' is declared neither by the task nor the pipeline; Tekton leaves it unreplaced"),
             fs.filter { it.severity != Severity.WEAK }.map { "${it.ruleId} ${it.message}" },
         )
         val shell = VarRefs_nearMisses("""echo x > "$(results.digest-${'$'}{i}.path)"""")
@@ -411,7 +412,9 @@ class LintTest : BasePlatformTestCase() {
                     name: git-clone
                     kind: ClusterTask
         """)
-        assertTrue(fs.any { it.ruleId == "TKN-S001" && it.severity == Severity.WARNING && it.message.startsWith("ClusterTask 'git-clone' is not in the project") })
+        // Tekton no longer has ClusterTask: S019 says so, and no S001 repeats it.
+        assertEquals(listOf("ClusterTask was removed from Tekton Pipelines; use a Task with the cluster resolver"), fs.of("TKN-S019"))
+        assertTrue(fs.none { it.ruleId == "TKN-S001" })
         assertEquals(listOf("Pipeline result 'commit' has no value"), fs.of("TKN-S013"))
     }
 
@@ -721,7 +724,7 @@ class LintTest : BasePlatformTestCase() {
             "ClusterTriggerBinding 'shared' is not in the project; it must exist in the cluster",
             "Param 'url' is bound more than once; the trigger fails",
             "Param 'url' is bound more than once; the trigger fails",
-            "Template param 'revision' has no default and no binding provides it",
+            "Template param 'revision' has no default and no binding provides it; it stays unreplaced",
             "Trigger 'elsewhere' not found in the project",
             "A binding takes ref or name/value, not both",
         ), fs.of("TKN-S027"))
@@ -730,7 +733,7 @@ class LintTest : BasePlatformTestCase() {
         assertEquals(listOf("Param 'nope' is not declared"), fs.of("TKN-S005"))
         assertEquals(listOf("TaskRun does not pass required param 'level'"), fs.of("TKN-S015"))
         assertFalse(fs.ids().any { it == "TKN-S001" || it == "TKN-S011" || it == "TKN-S028" })
-        assertEquals(listOf("triggers.tekton.dev/v1alpha1 is deprecated; use triggers.tekton.dev/v1beta1"), fs.of("TKN-S019"))
+        assertEquals(listOf("triggers.tekton.dev/v1beta1 is the current version of this API"), fs.of("TKN-S019"))
         assertEquals(LintCategory.PARAMS_WORKSPACES, Lint.categoryOf("TKN-S027"))
     }
 
@@ -857,5 +860,220 @@ class LintTest : BasePlatformTestCase() {
         assertEquals("a@18", goto("runAfter: [a]", 11))
         assertEquals("r@6", goto("$(tasks.a.results.r)", 3))
         assertEquals("x@16", goto("$(params.x)", 3))
+    }
+
+    // ---- Checks audited against Tekton's source (pipeline_validation.go, pipelinerun_validation.go, ...) ----
+
+    private fun List<Finding>.sev(id: String) = filter { it.ruleId == id }.map { "${it.severity} ${it.message}" }
+
+    fun testTimeoutsAsTekton() {
+        fun s018(timeouts: String) = lint("""
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              name: r
+            spec:
+              timeouts: $timeouts
+              pipelineSpec:
+                tasks:
+                  - name: a
+                    taskSpec:
+                      steps:
+                        - image: alpine:3
+        """).of("TKN-S018")
+        // The pipeline timeout defaults to 1h.
+        assertEquals(listOf("timeouts.tasks exceeds the default pipeline timeout (1h)"), s018("{tasks: 2h}"))
+        assertEquals(listOf("timeouts.tasks: no timeout is not allowed when the pipeline timeout is set"), s018("""{pipeline: 1h, tasks: "0"}"""))
+        // The sum is checked even when the pipeline has no timeout.
+        assertEquals(listOf("timeouts: tasks + finally exceed the pipeline timeout"), s018("""{pipeline: "0", tasks: 1h, finally: 1h}"""))
+        assertEquals(listOf("Timeout '-1h' must not be negative"), s018("{pipeline: -1h}"))
+        // Valid Go durations.
+        assertEquals(emptyList<String>(), s018("{pipeline: .5h, tasks: +10m, finally: 1.m}"))
+    }
+
+    fun testVariablePrefixesInPipelineTasks() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              params:
+                - name: foo
+              tasks:
+                - name: a
+                  params:
+                    - name: x
+                      value: $(HOME)/bin $(param.foo) $(context.pipelineRun.name) $(tt.params.y)
+                  when:
+                    - input: $(foo.bar)
+                      operator: in
+                      values: [a]
+                  taskSpec:
+                    params:
+                      - name: x
+                    steps:
+                      - image: alpine:3
+                        script: echo $(params.x) $(params.foo)
+        """)
+        assertEquals(listOf("$(HOME)", "$(param.foo)", "$(foo.bar)"),
+            fs.filter { it.ruleId == "TKN-S028" && it.severity == Severity.ERROR }.map { it.refText })
+        // The near-miss hint does not repeat the error.
+        assertEquals(1, fs.count { it.ruleId == "TKN-S028" && it.refText == "$(param.foo)" })
+    }
+
+    fun testWhenMatrixAndStatusAsTekton() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: a
+                  when:
+                    - input: ""
+                      operator: in
+                      values: [""]
+                    - cel: "'a' == 'a'"
+                  params:
+                    - name: b
+                      value: x
+                  matrix:
+                    params:
+                      - name: p
+                        value: [1, 2]
+                    include:
+                      - name: extra
+                        params:
+                          - name: b
+                            value: y
+                  taskSpec:
+                    params:
+                      - name: b
+                      - name: p
+                    steps:
+                      - image: alpine:3
+                        script: echo $(params.b) $(params.p)
+              finally:
+                - name: f1
+                  taskSpec:
+                    steps:
+                      - image: alpine:3
+                - name: f2
+                  params:
+                    - name: s
+                      value: $(tasks.f1.status)
+                  taskSpec:
+                    params:
+                      - name: s
+                    steps:
+                      - image: alpine:3
+                        script: echo $(params.s)
+        """)
+        assertEquals(listOf("WARNING cel in a when expression needs the enable-cel-in-whenexpression feature flag"), fs.sev("TKN-S016"))
+        assertEquals(listOf("Param 'b' is in both params and matrix.include"), fs.of("TKN-S017"))
+        assertEquals(listOf("Finally task 'f1' has no status to read; only tasks do"), fs.of("TKN-S007"))
+    }
+
+    fun testSeveritiesAsTekton() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              results:
+                - name: r
+                - name: r
+              sidecars:
+                - name: sc
+                  image: $(params.nope)
+              steps:
+                - image: alpine:3
+                  script: echo $(params.gone) > $(results.r.path)
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: a-name-that-is-longer-than-sixty-three-characters-which-tekton-rejects
+            spec:
+              workspaces:
+                - name: src
+              tasks:
+                - name: a
+                  displayName: build $(params.missing)
+                  taskRef:
+                    name: t
+                  workspaces:
+                    - name: src
+                - name: child
+                  pipelineRef:
+                    name: other
+            ---
+            apiVersion: tekton.dev/v1beta1
+            kind: Pipeline
+            metadata:
+              name: old
+            spec:
+              resources:
+                - name: repo
+                  type: git
+              tasks:
+                - name: a
+                  taskRef:
+                    name: t
+        """)
+        assertEquals(listOf("WARNING Duplicate result 'r'"), fs.sev("TKN-S010"))
+        assertEquals(setOf(
+            "WARNING Param 'nope' is not declared; Tekton leaves it unreplaced",
+            "ERROR Param 'gone' is not declared",
+            "WARNING Pipeline param 'missing' is not declared; Tekton leaves it unreplaced",
+        ), fs.sev("TKN-S005").toSet())
+        assertEquals(listOf("ERROR Task 't' declares no workspace 'src'"), fs.sev("TKN-S006"))
+        assertEquals(listOf("WARNING Pipelines-in-Pipelines needs the enable-api-fields: alpha feature flag (default: beta, which rejects it)"), fs.sev("TKN-S023"))
+        assertTrue(fs.sev("TKN-S019").contains("ERROR PipelineResources were removed; Tekton rejects 'resources'"))
+        assertEquals(1, fs.of("TKN-S011").size)
+    }
+
+    fun testObjectKeysCompletedByDefaultAndRunParams() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              name: r
+            spec:
+              params:
+                - name: req
+                  value: x
+              pipelineSpec:
+                params:
+                  - name: req
+                tasks:
+                  - name: a
+                    params:
+                      - name: o
+                        value: {a: z}
+                      - name: req
+                        value: $(params.req)
+                    taskRef:
+                      name: t
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              params:
+                - name: req
+                - name: o
+                  properties: {a: {}, b: {}}
+                  default: {a: x, b: y}
+              steps:
+                - image: alpine:3
+                  script: echo $(params.o.a) $(params.o.b) $(params.req)
+        """)
+        assertEquals(emptyList<String>(), fs.of("TKN-S004"))
+        assertEquals(emptyList<String>(), fs.of("TKN-S015"))
     }
 }

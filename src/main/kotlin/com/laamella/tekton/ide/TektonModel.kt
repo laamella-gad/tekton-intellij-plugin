@@ -62,7 +62,13 @@ object TektonModel {
         val passed = run.params.associateBy { it.name }
         if (passed.isEmpty()) return p
         return p.copy(params = p.params.map { spec ->
-            passed[spec.name]?.let { spec.copy(default = it.value, description = "set by PipelineRun ${run.name}") } ?: spec
+            passed[spec.name]?.let { pv ->
+                // Tekton completes a passed object with the keys of the default.
+                val v = pv.value
+                val d = spec.default
+                val value = if (v is Value.Obj && d is Value.Obj) v.copy(entries = d.entries + v.entries) else v
+                spec.copy(default = value, description = "set by PipelineRun ${run.name}")
+            } ?: spec
         })
     }
 
