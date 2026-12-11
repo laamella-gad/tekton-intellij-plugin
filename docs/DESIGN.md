@@ -795,7 +795,7 @@ Aligned with the existing plugin *Nim using nimlangserver* (`com.laamella.nim`, 
 | Plugin ID | `com.laamella.tekton` | Same reverse-domain scheme, short name; **permanent once published** |
 | Display name | *Tekton Pipelines: Viewer & Lint* | Names both halves: graph view and IDE warnings/errors |
 | Vendor | Laamella Gad | Existing Marketplace vendor `laamella-gad` |
-| Source / issues | `github.com/laamella-gad/tekton-pipeline-viewer` (issues: GitHub Issues) | Same owner as the Nim plugin, which moved from Codeberg to GitHub |
+| Source / issues | `github.com/laamella-gad/tekton-intellij-plugin` (issues: GitHub Issues) | Same owner as the Nim plugin, which moved from Codeberg to GitHub |
 | Copyright | `2026 Laamella Gad` | |
 | Description disclaimer | "Community plugin, not supported by JetBrains or the Tekton project / CD Foundation." | Same pattern as the Nim plugin |
 
