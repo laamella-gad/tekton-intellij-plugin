@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. StepAction refs (S001) come with StepActions in M6. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
 
 ## 1. Goals and non-goals
 
@@ -101,8 +101,9 @@ sealed interface TektonResource {
 }
 
 data class Task(/* params, workspaces, results, steps, stepTemplate, sidecars, volumes */) : TektonResource
-data class StepAction(/* params, results, image, script, ... */) : TektonResource
-// Steps may reference a StepAction via `ref:` (resolved like taskRef)
+data class StepAction(/* params, results, texts, keys */) : TektonResource
+// Steps may reference a StepAction via `ref:` (resolved like taskRef, kind StepAction; a resolver
+// ref without a `kind` param gets `kind: stepaction` added, so sources look for a StepAction)
 data class Pipeline(
     val params: List<ParamSpec>, val workspaces: List<WorkspaceDecl>,
     val results: List<PipelineResult>,
@@ -416,7 +417,7 @@ suppressor.
 | TKN-S018 | `timeouts`: `tasks + finally > pipeline` | error |
 | TKN-S019 | Deprecated API: `tekton.dev/v1beta1`, `ClusterTask`, `PipelineResources`, `resources:` | warning |
 | TKN-S020 | `$(workspaces.w.path)` for undeclared workspace | error |
-| TKN-S021 | Step `ref:` to StepAction combined with `image`/`script` on the same step; StepAction params/results mismatches (S002–S004 applied to StepActions) | error |
+| TKN-S021 | StepActions (in *Params & workspaces*). A step with `ref:` also setting a field the StepAction defines (`image`, `command`, `args`, `script`, `workingDir`, `env`, `volumeMounts`, `results`); `params` on a step without `ref`; a required StepAction param not passed, or a param it does not declare (Tekton fails the run on both); a StepAction without `image`, with `script` and `command`, or using `$(params.x)` in its `script`. Param type mismatches are S004, undeclared `$(params.x)` in a StepAction S005, unresolved refs S001 | error |
 | TKN-S022 | Pipelines-in-Pipelines: cycle across pipelines (A → B → A); S002/S003/S006 applied to child Pipeline params/workspaces | error |
 | TKN-S023 | Pipelines-in-Pipelines used (alpha feature, needs feature flag) | weak warning |
 | TKN-S024 | Custom task (`taskRef` with non-Tekton `apiVersion`/`kind`): shown opaque, params not checked; missing `apiVersion` or `kind` | error / info |
@@ -753,6 +754,7 @@ Rule severities: native inspection profile (no custom UI).
 | Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |
 | Tekton semantics | Checked against Tekton/PaC sources: nested and indexed `$(...)` refs, `matrix.include`, refs in inline steps order tasks, pipeline params beat embedded defaults, `workspace:` defaults to the binding name, `properties` → object |
 | Graph navigation | Double-click (not Ctrl+Click) navigates to the YAML; a child pipeline opens in its own graph tab from the context menu, no in-place drill-down |
+| StepAction rules | All StepAction checks are one rule, TKN-S021, in *Params & workspaces*; missing and extra step params are errors because Tekton fails the TaskRun on both. StepActions also get the container best practices (B001/B002/B004/B007/B013, B005, B009) |
 | Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
 | Graph preview | Pipeline YAML opens in `TextEditorWithPreview` (via the experimental `TextEditorWithPreviewProvider`), text-only by default; the preview follows the caret within its file |
 | CLI | Never; single Gradle module |

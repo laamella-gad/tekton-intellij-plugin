@@ -31,11 +31,11 @@ class LintContext(
     val lenient: Boolean = false,
 )
 
-/** Static definition lint, rules TKN-S001..S020 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
+/** Static definition lint, rules TKN-S001..S021 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
 object Lint {
     fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
         "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
-        "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017" -> LintCategory.PARAMS_WORKSPACES
+        "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017", "TKN-S021" -> LintCategory.PARAMS_WORKSPACES
         "TKN-S019" -> LintCategory.DEPRECATED
         "TKN-S028" -> LintCategory.SYNTAX
         else -> if (ruleId.startsWith("TKN-B")) LintCategory.BEST_PRACTICES else LintCategory.STRUCTURE
@@ -98,8 +98,91 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             is Task -> taskBody(r, emptySet(), emptySet(), standalone = true)
             is Pipeline -> PipelineChecker(r).check()
             is PipelineRun -> run(r)
+            is StepAction -> stepAction(r)
             is OtherResource -> {}
         }
+    }
+
+    /** TKN-S001 (design §6.3): error for a plain name found nowhere, warning for remote refs. */
+    fun unresolved(anyRef: Ref, wantPipeline: Boolean) {
+        val why = ctx.resolver.whyNot(anyRef, wantPipeline)
+        if (why == Unresolved.Pending || why == Unresolved.Ignored) return
+        val what = if (wantPipeline) "Pipeline" else if ((anyRef as? Ref.Local)?.kind == "StepAction") "StepAction" else "Task"
+        fun s001(severity: Severity, message: String)
+            { out += Finding("TKN-S001", severity, message, anyRef.source, unresolved = anyRef to wantPipeline) }
+        when (anyRef) {
+            is Ref.Resolver -> when (why) {
+                is Unresolved.Failed -> s001(Severity.WARNING, "Cannot resolve ${anyRef.display()}: ${why.message}")
+                Unresolved.NoSource -> s001(Severity.WARNING, when (anyRef.resolver) {
+                    "git", "hub", "bundles", "http" -> "No task source serves ${anyRef.display()}; add one or ignore the ref"
+                    else -> "No directory source has ${anyRef.display()}; add one or ignore the ref"
+                })
+                else -> {} // PSI-free lint without sources: nothing to say
+            }
+            is Ref.Local -> {
+                if (why is Unresolved.Failed) return s001(Severity.WARNING, "$what '${anyRef.name}': ${why.message}")
+                val other = anyRef.version?.let { ctx.resolver.resolve(anyRef.copy(version = null), wantPipeline) }
+                // ClusterTasks live in the cluster, never in a repository.
+                val cluster = anyRef.kind == "ClusterTask"
+                s001(if (ctx.lenient || cluster) Severity.WARNING else Severity.ERROR,
+                    if (other != null) "$what '${anyRef.name}' version ${anyRef.version} not found in the project or task sources"
+                    else if (cluster) "ClusterTask '${anyRef.name}' is not in the project; it must exist in the cluster"
+                    else "$what '${anyRef.name}' not found in the project or task sources")
+            }
+        }
+    }
+
+    // ---- StepAction scope (TKN-S021) ----
+
+    /** What Tekton's webhook checks on a StepAction, plus S005/S010 on its params. */
+    fun stepAction(sa: StepAction) {
+        dups(sa.params.map { it.name to it.nameSource }, "param")
+        sa.params.forEach(::objectDefault)
+        dups(sa.results.map { it.name to it.nameSource }, "result")
+        if ("image" !in sa.keys) add("TKN-S021", Severity.ERROR, "A StepAction needs an image", sa.nameSource)
+        if ("script" in sa.keys) sa.keys["command"]?.let { add("TKN-S021", Severity.ERROR, "A StepAction cannot have both script and command", it) }
+        val params = sa.params.map { it.name }.toSet()
+        for (text in sa.texts) {
+            for (ref in VarRefs.find(text.text)) if (ref is VarRef.Param) when {
+                text.path == "script" -> add("TKN-S021", Severity.ERROR,
+                    "A StepAction script cannot use params; pass '${ref.name}' through env", text.source, ref.text)
+                ref.name !in params -> add("TKN-S005", Severity.ERROR, "Param '${ref.name}' is not declared", text.source, ref.text)
+            }
+            nearMisses(text, params)
+        }
+    }
+
+    /** TKN-S021: a step either is inline (image, script, ...) or uses a StepAction (ref, params). */
+    fun steps(t: Task) {
+        for (step in t.steps) {
+            val ref = step.ref
+            if (ref == null) {
+                step.keys["params"]?.let { add("TKN-S021", Severity.ERROR, "Only a step that uses a StepAction (ref) takes params", it) }
+                continue
+            }
+            for (k in STEP_REF_FORBIDDEN) step.keys[k]?.let {
+                add("TKN-S021", Severity.ERROR, "A step with ref cannot set '$k'; the StepAction defines it", it)
+            }
+            when (val sa = ctx.resolver.resolve(ref, false)) {
+                null -> unresolved(ref, false)
+                is StepAction -> stepParams(step, sa)
+                else -> {}
+            }
+        }
+    }
+
+    /** Tekton fails the run on missing and on extra params alike (validateStepHasStepActionParameters). */
+    fun stepParams(step: Step, sa: StepAction) {
+        val passed = step.params.map { it.name }.toSet()
+        sa.params.filter { it.default == null && it.name !in passed }.forEach {
+            add("TKN-S021", Severity.ERROR, "StepAction '${sa.name}' requires param '${it.name}', which is not passed", step.ref!!.source)
+        }
+        val declared = sa.params.associateBy { it.name }
+        step.params.filter { it.name !in declared }.forEach {
+            add("TKN-S021", Severity.ERROR, "StepAction '${sa.name}' declares no param '${it.name}'", it.nameSource)
+        }
+        val used = KeyUse(sa.texts.map { it.text })
+        for (pv in step.params) declared[pv.name]?.let { paramValue(it, pv, used) }
     }
 
     // ---- Task scope ----
@@ -127,6 +210,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             }
             nearMisses(text, params)
         }
+        steps(t)
         for (r in t.results) {
             if (r.hasValue) continue
             val written = t.texts.any { it.text.contains("results.${r.name}.path") || it.text.contains("results/${r.name}") }
@@ -251,35 +335,6 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 is TaskTarget.InlineTask -> t.spec
                 is TaskTarget.InlinePipeline -> t.spec
                 else -> null
-            }
-        }
-
-        /** TKN-S001 (design §6.3): error for a plain name found nowhere, warning for remote refs. */
-        private fun unresolved(anyRef: Ref, wantPipeline: Boolean) {
-            val why = ctx.resolver.whyNot(anyRef, wantPipeline)
-            if (why == Unresolved.Pending || why == Unresolved.Ignored) return
-            val what = if (wantPipeline) "Pipeline" else "Task"
-            fun s001(severity: Severity, message: String)
-                { out += Finding("TKN-S001", severity, message, anyRef.source, unresolved = anyRef to wantPipeline) }
-            when (anyRef) {
-                is Ref.Resolver -> when (why) {
-                    is Unresolved.Failed -> s001(Severity.WARNING, "Cannot resolve ${anyRef.display()}: ${why.message}")
-                    Unresolved.NoSource -> s001(Severity.WARNING, when (anyRef.resolver) {
-                        "git", "hub", "bundles", "http" -> "No task source serves ${anyRef.display()}; add one or ignore the ref"
-                        else -> "No directory source has ${anyRef.display()}; add one or ignore the ref"
-                    })
-                    else -> {} // PSI-free lint without sources: nothing to say
-                }
-                is Ref.Local -> {
-                    if (why is Unresolved.Failed) return s001(Severity.WARNING, "$what '${anyRef.name}': ${why.message}")
-                    val other = anyRef.version?.let { ctx.resolver.resolve(anyRef.copy(version = null), wantPipeline) }
-                    // ClusterTasks live in the cluster, never in a repository.
-                    val cluster = anyRef.kind == "ClusterTask"
-                    s001(if (ctx.lenient || cluster) Severity.WARNING else Severity.ERROR,
-                        if (other != null) "$what '${anyRef.name}' version ${anyRef.version} not found in the project or task sources"
-                        else if (cluster) "ClusterTask '${anyRef.name}' is not in the project; it must exist in the cluster"
-                        else "$what '${anyRef.name}' not found in the project or task sources")
-                }
             }
         }
 
@@ -502,5 +557,10 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 add("TKN-S014", Severity.WEAK, "Pipeline workspace '${it.name}' is never used", it.nameSource)
             }
         }
+    }
+
+    companion object {
+        /** Step fields a StepAction defines, so a step with `ref` may not set them (container_validation.go). */
+        val STEP_REF_FORBIDDEN = listOf("image", "command", "args", "script", "workingDir", "env", "volumeMounts", "results")
     }
 }

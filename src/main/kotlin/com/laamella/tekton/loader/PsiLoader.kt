@@ -59,6 +59,15 @@ object PsiLoader {
             return when (kind) {
                 "Task", "ClusterTask" -> task(api, kind, name, spec, src(top), nameSrc).copy(version = version, namespace = namespace)
                 "Pipeline" -> pipeline(api, kind, name, spec, src(top), nameSrc).copy(version = version, annotations = annotations(meta), namespace = namespace)
+                "StepAction" -> StepAction(
+                    api, kind, name,
+                    params = paramSpecs(spec?.seq("params")),
+                    results = results(spec?.seq("results")),
+                    source = src(top), nameSource = nameSrc, version = version,
+                    texts = spec?.let { texts(it, "", emptySet()) } ?: emptyList(),
+                    keys = spec?.let { keys(it) } ?: emptyMap(),
+                    description = spec?.str("description"),
+                )
                 "PipelineResource" -> OtherResource(api, kind, name, src(top), nameSrc, pipelineResources = listOf(nameSrc))
                 "PipelineRun" -> PipelineRun(
                     api, kind, name,
@@ -83,19 +92,34 @@ object PsiLoader {
         fun task(api: String, kind: String, name: String, spec: YAMLMapping?, source: SourceRef, nameSrc: SourceRef) = Task(
             api, kind, name,
             params = paramSpecs(spec?.seq("params")),
-            results = spec?.seq("results").maps().map { m ->
-                ResultDecl(m.str("name") ?: "", paramType(m.str("type")), m.str("description"), src(m),
-                keySrc(m, "name") ?: src(m), m.getKeyValueByKey("value") != null)
-            },
+            results = results(spec?.seq("results")),
             workspaces = workspaceDecls(spec?.seq("workspaces")),
             steps = spec?.seq("steps").maps().map { m ->
-                Step(m.str("name"), m.str("image"), m.map("ref")?.str("name"), src(m))
+                Step(m.str("name"), m.str("image"), m.map("ref")?.let { stepRef(it) }, src(m), paramValues(m.seq("params")), keys(m))
             },
             source = source, nameSource = nameSrc,
             texts = spec?.let { texts(it, "", emptySet()) } ?: emptyList(),
             pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
             description = spec?.str("description"),
         )
+
+        fun results(s: YAMLSequence?): List<ResultDecl> = s.maps().map { m ->
+            ResultDecl(m.str("name") ?: "", paramType(m.str("type")), m.str("description"), src(m),
+                keySrc(m, "name") ?: src(m), m.getKeyValueByKey("value") != null)
+        }
+
+        /** A mapping's keys, each with the source of its key text. */
+        fun keys(m: YAMLMapping): Map<String, SourceRef> = m.keyValues.associate { it.keyText to src(it.key ?: it) }
+
+        /**
+         * A step's `ref:`, always to a StepAction: by name, or through a resolver, which is told the
+         * kind it fetches (an added `kind: stepaction` param, as the hub resolver spells it).
+         */
+        fun stepRef(m: YAMLMapping): Ref = when (val r = ref(m)) {
+            is Ref.Local -> r.copy(kind = "StepAction")
+            is Ref.Resolver -> if (r.params.any { it.name == "kind" }) r
+                else r.copy(params = r.params + ParamValue("kind", Value.Str("stepaction", r.source), r.source))
+        }
 
         /**
          * All scalars below [v] with their paths, skipping descriptions, declaration names and the

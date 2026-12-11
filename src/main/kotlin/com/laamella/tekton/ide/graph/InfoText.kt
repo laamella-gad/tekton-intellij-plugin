@@ -66,7 +66,7 @@ object InfoText {
             if (n.workspaces.isNotEmpty()) lines += "workspaces" to code(n.workspaces.joinToString(", ") { it.name + " ← " + (it.literal ?: "?") })
             val steps = (n.resolved as? com.laamella.tekton.model.Task)?.steps ?: (n.task.target as? TaskTarget.InlineTask)?.spec?.steps
             steps?.takeIf { it.isNotEmpty() }?.let { s ->
-                lines += "steps" to code(s.joinToString(", ") { st -> (st.name ?: "?") + (st.ref?.let { " → $it" } ?: "") })
+                lines += "steps" to code(s.joinToString(", ") { st -> (st.name ?: "?") + (st.ref?.let { " → ${it.display()}" } ?: "") })
             }
             return rows(n.title, lines)
         }

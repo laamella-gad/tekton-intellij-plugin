@@ -415,6 +415,90 @@ class LintTest : BasePlatformTestCase() {
         assertEquals(listOf("Pipeline result 'commit' has no value"), fs.of("TKN-S013"))
     }
 
+    fun testStepActions() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1beta1
+            kind: StepAction
+            metadata:
+              name: clone
+            spec:
+              params:
+                - name: url
+                - name: depth
+                  default: "1"
+                - name: flags
+                  type: array
+                  default: []
+              image: alpine/git:2.45.2
+              args: ["$(params.url)", "$(params.nope)"]
+              script: |
+                git clone $(params.url)
+              command: [sh]
+            ---
+            apiVersion: tekton.dev/v1beta1
+            kind: StepAction
+            metadata:
+              name: no-image
+            spec:
+              script: echo hi
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              params:
+                - name: repo
+              steps:
+                - name: ok
+                  ref:
+                    name: clone
+                  params:
+                    - name: url
+                      value: $(params.repo)
+                - name: bad
+                  ref:
+                    name: clone
+                  image: alpine
+                  params:
+                    - name: extra
+                      value: x
+                    - name: flags
+                      value: not-an-array
+                - name: gone
+                  ref:
+                    name: missing-action
+                - name: inline
+                  image: alpine
+                  params:
+                    - name: x
+                      value: y
+                - name: remote
+                  ref:
+                    resolver: git
+                    params:
+                      - name: url
+                        value: https://example.com/actions.git
+                      - name: pathInRepo
+                        value: clone.yaml
+        """)
+        assertEquals(listOf(
+            "A StepAction cannot have both script and command",
+            "A StepAction script cannot use params; pass 'url' through env",
+            "A StepAction needs an image",
+            "A step with ref cannot set 'image'; the StepAction defines it",
+            "StepAction 'clone' requires param 'url', which is not passed",
+            "StepAction 'clone' declares no param 'extra'",
+            "Only a step that uses a StepAction (ref) takes params",
+        ), fs.of("TKN-S021"))
+        assertEquals(listOf("Param 'nope' is not declared"), fs.of("TKN-S005"))
+        assertEquals(listOf("Param 'flags' is array but gets string"), fs.of("TKN-S004"))
+        assertEquals(listOf("StepAction 'missing-action' not found in the project or task sources"), fs.of("TKN-S001"))
+        assertEquals(LintCategory.PARAMS_WORKSPACES, Lint.categoryOf("TKN-S021"))
+        val missing = fs.first { it.ruleId == "TKN-S001" }
+        assertEquals("stepaction/missing-action", com.laamella.tekton.sources.Remotes.ignoreKey(missing.unresolved!!.first, false))
+    }
+
     fun testUnresolvedRefStates() {
         val f = myFixture.configureByText("u.yaml", """
             apiVersion: tekton.dev/v1

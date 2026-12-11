@@ -88,7 +88,15 @@ data class WhenExpr(val input: String, val operator: String, val values: List<St
     fun texts(): List<String> = listOfNotNull(cel, input) + values
 }
 
-data class Step(val name: String?, val image: String?, val ref: String?, val source: SourceRef)
+/**
+ * A Task step. [ref] points at a StepAction (`ref: {name: x}` or a resolver ref), which then gets
+ * [params]. [keys] are the step's own keys with their sources, for rules on which keys may combine.
+ */
+data class Step(
+    val name: String?, val image: String?, val ref: Ref?, val source: SourceRef,
+    val params: List<ParamValue> = emptyList(),
+    val keys: Map<String, SourceRef> = emptyMap(),
+)
 
 sealed interface Ref {
     val source: SourceRef
@@ -252,7 +260,25 @@ data class PipelineRun(
         }
 }
 
-/** Any other Tekton kind (TaskRun, StepAction, Trigger kinds, ...): recognised and listed, not modelled yet. */
+/**
+ * A StepAction (`tekton.dev/v1beta1`): a reusable step that Task steps reference with `ref:`.
+ * [keys] are the spec's own keys with their sources; [texts] every scalar of the spec.
+ */
+data class StepAction(
+    override val apiVersion: String,
+    override val kind: String,
+    override val name: String,
+    val params: List<ParamSpec>,
+    val results: List<ResultDecl>,
+    override val source: SourceRef,
+    override val nameSource: SourceRef = source,
+    override val version: String? = null,
+    val texts: List<Text> = emptyList(),
+    val keys: Map<String, SourceRef> = emptyMap(),
+    val description: String? = null,
+) : TektonResource
+
+/** Any other Tekton kind (TaskRun, Trigger kinds, ...): recognised and listed, not modelled yet. */
 data class OtherResource(
     override val apiVersion: String,
     override val kind: String,
@@ -296,7 +322,7 @@ fun interface TaskResolver {
         fun of(resources: Collection<TektonResource>) = TaskResolver { ref, wantPipeline ->
             if (ref !is Ref.Local) return@TaskResolver null
             Versions.pick(resources.filter { r -> r.name == ref.name &&
-                (if (wantPipeline) r is Pipeline else (r is Task && (ref.kind ?: "Task") == r.kind)) }, ref.version)
+                (if (wantPipeline) r is Pipeline else ((r is Task || r is StepAction) && (ref.kind ?: "Task") == r.kind)) }, ref.version)
         }
     }
 }

@@ -20,8 +20,23 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
                 r.pipelineSpec?.let { pipeline(it, standalone = false) }
                 r.params.forEach { p -> p.value.strings().forEach { credential(it.text, it.source) } }
             }
+            is StepAction -> stepAction(r)
             is OtherResource -> {}
         }
+    }
+
+    /** A StepAction is one container: the same image, security and script rules as a step. */
+    private fun stepAction(sa: StepAction) {
+        for (text in sa.texts) {
+            when {
+                text.path == "image" -> image(text)
+                text.path.startsWith("securityContext.") -> security(text)
+                text.path == "script" -> script(text) // params cannot occur in it (TKN-S021), so no B010
+            }
+            credential(text.text, text.source)
+        }
+        sa.params.forEach(::secretParam)
+        descriptions(sa.description, "StepAction", sa.nameSource, sa.params)
     }
 
     // ---- Task scope ----
