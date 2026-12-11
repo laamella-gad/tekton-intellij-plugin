@@ -519,6 +519,15 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             isEnabled = def != null && (inline == null || inline.origin != null)
             addActionListener { TektonModel.navigate(project, def?.nameSource) }
         })
+        if (def is com.laamella.tekton.model.Pipeline) {
+            // Pipelines-in-Pipelines: the child gets its own graph tab.
+            menu.addSeparator()
+            menu.add(JMenuItem("Open Child Pipeline").apply {
+                addActionListener {
+                    TektonGraphService.getInstance(project).open(GraphTarget(def.kind, def.name, def.source.file))
+                }
+            })
+        }
         menu.show(this, e.x, e.y)
     }
 
@@ -590,7 +599,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             if (dragged || e.button != MouseEvent.BUTTON1) return
             val l = layout ?: return
             val p = toLayout(e.point)
-            val nav = e.isControlDown || e.isMetaDown
+            // Double-click navigates to the YAML; its first click has already selected.
+            val nav = e.clickCount == 2
             val hitPort = l.portAt(p.x, p.y)
             if (hitPort != null) {
                 val (n, pb) = hitPort
@@ -603,8 +613,6 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             if (node != null) {
                 val s = Selection.OfNode(node.node.id)
                 if (nav) { select(s); navigateToSelection(); return }
-                // Double-click on a Pipelines-in-Pipelines node drills in (handled by the panel).
-                if (e.clickCount == 2) { select(s); onDrillDown(node.node); return }
                 select(if (selection == s) null else s)
                 return
             }
@@ -631,7 +639,6 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         applyOffsets()
     }
 
-    var onDrillDown: (Node) -> Unit = {}
     var onZoomChanged: () -> Unit = {}
 
     private inner class Keys : KeyAdapter() {

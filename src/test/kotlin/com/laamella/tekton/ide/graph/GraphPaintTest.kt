@@ -67,4 +67,29 @@ class GraphPaintTest : BasePlatformTestCase() {
         c.setOffsets(emptyMap())
         assertEquals(build, c.layout!!.nodes.first { it.node.id == "build" })
     }
+
+    fun testDoubleClickNavigatesToThePipelineTask() {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        c.setGraph(TektonModel.graph(project, p, f), keepSelection = false)
+        c.setZoom(1.0)
+        c.size = c.preferredSize
+        val build = c.layout!!.nodes.first { it.node.id == "build" }
+        val s = com.intellij.ui.scale.JBUIScale.scale(1f)
+        val x = ((build.x + build.w / 2) * s).toInt()
+        val y = ((build.y + 10) * s).toInt()
+        fun click(count: Int, modifiers: Int = 0) = c.dispatchEvent(
+            MouseEvent(c, MouseEvent.MOUSE_CLICKED, 0, modifiers, x, y, count, false, MouseEvent.BUTTON1))
+        val caret = myFixture.editor.caretModel
+        caret.moveToOffset(0)
+        // Single clicks only select, also with Ctrl held.
+        click(1, MouseEvent.CTRL_DOWN_MASK)
+        assertEquals(Selection.OfNode("build"), c.selection)
+        assertEquals(0, caret.offset)
+        click(1)
+        click(2)
+        assertEquals(Selection.OfNode("build"), c.selection)
+        assertEquals(c.graph!!.node("build")!!.source!!.startOffset, caret.offset)
+    }
 }

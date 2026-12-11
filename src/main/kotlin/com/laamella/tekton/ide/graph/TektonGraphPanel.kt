@@ -34,7 +34,6 @@ import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.model.*
 import org.jetbrains.yaml.psi.YAMLFile
 import java.awt.BorderLayout
-import java.awt.FlowLayout
 import java.awt.event.HierarchyEvent
 import javax.swing.JPanel
 
@@ -81,18 +80,12 @@ class TektonGraphPanel(
 
     private val graph = GraphComponent(project)
     private val info = JBLabel(InfoText.HINT)
-    private val crumb = JBLabel()
     private val alarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
-
-    /** Pipelines-in-Pipelines drill-down: parent graphs, innermost last. */
-    private val stack = ArrayList<Pair<String, Pipeline>>()
-    private var drilled: Pipeline? = null
 
     init {
         val settings = TektonViewSettings.getInstance(project)
         graph.setOptions(settings.options)
         graph.onSelectionChanged = { html -> info.text = "<html>$html</html>".replace("<html><html>", "<html>").replace("</html></html>", "</html>") }
-        graph.onDrillDown = { n -> drillDown(n) }
         graph.onOffsetsChanged = { o -> graphKey?.let { TektonViewSettings.getInstance(project).setOffsets(it, o) } }
 
         val group = DefaultActionGroup().apply {
@@ -101,11 +94,6 @@ class TektonGraphPanel(
                     TektonSources.getInstance(project).refresh()
                     rebuild(keepSelection = true)
                 }
-            })
-            add(object : DumbAwareAction("Back", "Back to the parent pipeline", AllIcons.Actions.Back) {
-                override fun actionPerformed(e: AnActionEvent) = drillUp()
-                override fun update(e: AnActionEvent) { e.presentation.isEnabled = stack.isNotEmpty() }
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
             })
             addSeparator()
             add(object : DumbAwareAction("Zoom Out", null, AllIcons.General.ZoomOut) {
@@ -139,9 +127,6 @@ class TektonGraphPanel(
         toolbar.targetComponent = graph
 
         val top = JPanel(BorderLayout())
-        val left = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0))
-        left.add(crumb)
-        top.add(left, BorderLayout.WEST)
         top.add(toolbar.component, BorderLayout.CENTER)
 
         info.border = JBUI.Borders.empty(6, 10)
@@ -173,14 +158,12 @@ class TektonGraphPanel(
 
     // ------------------------------------------------------------------ loading
 
-    /** Key of the shown graph for stored node positions: the selected resource plus the drill-down path. */
+    /** Key of the shown graph for stored node positions. */
     private var graphKey: String? = null
 
-    private fun keyOf(target: GraphTarget, inner: Pipeline?): String =
-        "${target.fileUrl}#${target.kind}/${target.name}" + (if (inner == null) "" else (stack.map { it.first } + inner.name).joinToString(">", ">"))
+    private fun keyOf(target: GraphTarget): String = "${target.fileUrl}#${target.kind}/${target.name}"
 
     private fun rebuild(keepSelection: Boolean) {
-        val inner = drilled
         val wanted = target
         ReadAction.nonBlocking<Pair<GraphTarget, PipelineGraph?>?> {
             val vf = follow ?: wanted?.let { VirtualFileManager.getInstance().findFileByUrl(it.fileUrl) } ?: return@nonBlocking null
@@ -191,38 +174,17 @@ class TektonGraphPanel(
                 ?: (if (follow != null) pipelines.firstOrNull() else null)
                 ?: return@nonBlocking null
             val shown = GraphTarget(r.kind, r.name, r.source.file)
-            if (inner != null && shown == wanted) return@nonBlocking shown to TektonModel.graph(project, inner, file)
             shown to TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
         }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { result ->
             val shown = result?.first
-            if (shown != wanted) { target = shown; stack.clear(); drilled = null; crumb.text = "" }
-            val key = shown?.let { keyOf(it, drilled) }
+            if (shown != wanted) target = shown
+            val key = shown?.let { keyOf(it) }
             graphKey = key
             graph.setGraph(result?.second, keepSelection && shown == wanted, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap())
             if (!keepSelection || shown != wanted) info.text = "<html>${InfoText.HINT}</html>"
         }.submit(AppExecutorUtil.getAppExecutorService())
     }
 
-    // ------------------------------------------------------------------ Pipelines-in-Pipelines
-
-    private fun drillDown(n: com.laamella.tekton.analysis.Node) {
-        val t = n as? TaskNode ?: return
-        val child = t.resolved as? Pipeline ?: return
-        val current = graph.graph?.pipeline ?: return
-        if (stack.any { it.second.name == child.name } || current.name == child.name) return // cycle
-        stack += t.title to current
-        drilled = child
-        crumb.text = (stack.map { it.second.name } + child.name).joinToString(" › ")
-        rebuild(keepSelection = false)
-    }
-
-    private fun drillUp() {
-        if (stack.isEmpty()) return
-        val (_, parent) = stack.removeAt(stack.size - 1)
-        drilled = if (stack.isEmpty()) null else parent
-        crumb.text = if (stack.isEmpty()) "" else (stack.map { it.second.name } + parent.name).joinToString(" › ")
-        rebuild(keepSelection = false)
-    }
 
     // ------------------------------------------------------------------ following the editor
 
@@ -273,7 +235,7 @@ class TektonGraphPanel(
             if ((r is Pipeline || r is PipelineRun) && vf == follow) {
                 val t = GraphTarget(r.kind, r.name, r.source.file)
                 if (t != target) {
-                    target = t; stack.clear(); drilled = null; crumb.text = ""
+                    target = t
                     if (isShowing) rebuild(keepSelection = false) else stale = true
                 }
                 return@finishOnUiThread

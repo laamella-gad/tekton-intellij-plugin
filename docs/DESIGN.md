@@ -543,8 +543,8 @@ re-layout on change is cheap at this size.
 **Nodes:** rounded rectangle; header with task name and `→ <task ref>`, then ports. Badge with worst severity
 (`AllIcons.General.Error` / `Warning` / `Weak warning`). Unresolved ref: dashed border + "?".
 Custom task: distinct border style and `custom: <kind>` line. Pipelines-in-Pipelines: node with a
-"stack" marker; double-click drills into the child pipeline (breadcrumb in the toolbar to go
-back; recursion stops at a cycle, marked TKN-S022). Steps are not drawn (StepAction refs appear in
+"stack" marker; *Open Child Pipeline* in its context menu opens the child pipeline in its own
+graph tab (a cycle is marked TKN-S022). Steps are not drawn (StepAction refs appear in
 the node tooltip).
 
 **Interaction:**
@@ -554,11 +554,10 @@ the node tooltip).
   (back to pipeline params or literals) and everything it flows into; dim the rest. The info
   panel shows the value expression, *comes from*, *goes to* and the port's issues.
 - Hover port: tooltip with the same information; no tracing on hover.
-- Ctrl+Click port (the IDE's usual Go to Declaration gesture): navigate to the param/result in
-  YAML (the PipelineTask param; for an output port, the Task's result declaration). Ports have no
-  double-click action.
-- Ctrl+Click node header / Enter / F4: navigate to the PipelineTask in YAML. Context menu: *Go to Task
-  definition*, and for unresolved nodes the §6.3 actions.
+- Double-click port: navigate to the param/result in YAML (the PipelineTask param; for an output
+  port, the Task's result declaration).
+- Double-click node / Enter / F4: navigate to the PipelineTask in YAML. Context menu: *Go to Task
+  definition*, *Open Child Pipeline* for Pipelines-in-Pipelines, and for unresolved nodes the §6.3 actions.
 - Hover tooltip: task ref, params passed, workspaces bound, results consumed/produced, `when`
   expressions, and the list of issues on that task.
 - Hover on edge: full value expression (e.g. `"$(params.registry)/app:$(tasks.clone.results.commit)"`)
@@ -566,7 +565,7 @@ the node tooltip).
 - Ctrl+wheel zoom, drag empty space to pan (inside `JBScrollPane`), *Fit* button. Arrow keys move
   selection between nodes.
 - Drag a node to move it. Moves are stored as per-node offsets on top of the automatic layout
-  (`GraphLayout.moved`), per graph (file + resource + drill-down path) in workspace state, so they
+  (`GraphLayout.moved`), per graph (file + resource) in workspace state, so they
   survive edits and view toggles; offsets of vanished nodes are ignored. Edges follow: an edge keeps
   its waypoints only while both ends moved together, else it runs straight between the ports. The
   finally band stretches to cover moved finally tasks. *Reset Layout* drops the offsets.
@@ -651,8 +650,8 @@ component and layout code as §8.1, but at header level only (no param ports):
 - Interceptors listed on the Trigger node as text only (no CEL evaluation, per §13).
 - Unresolved binding/template/pipeline refs: dashed node with "?" (TKN-S001/S027).
 - Issue badges as in §8.1 (S025–S027, B012).
-- Double-click a Pipeline node: open it in the pipeline graph (breadcrumb back to the
-  EventListener). Ctrl+Click / Enter / F4: navigate to the YAML.
+- *Open Pipeline* in a Pipeline node's context menu: open it in its own graph tab.
+  Double-click / Enter / F4: navigate to the YAML.
 
 ## 9. Settings
 
@@ -738,7 +737,7 @@ Rule severities: native inspection profile (no custom UI).
 | View | Custom-painted Swing graph, in-house layered layout, no libraries/web |
 | Structure view | Tekton-aware Structure view / File Structure popup (§8.3) alongside the graph |
 | Parameter flow | Ports on nodes (params in, results out), one edge per `$(...)` reference; sources/sinks as view toggles; default on: pipeline params, literal values; off: pipeline results, workspaces, collapse (never automatic). Toggles persisted per project, last-used becomes the default |
-| Graph interaction | Click port pins the value trace, hover shows a tooltip, Ctrl+Click navigates to YAML; no double-click on ports |
+| Graph interaction | Click port pins the value trace, hover shows a tooltip, double-click navigates to YAML |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI, URL prefix), global or project scope |
@@ -748,11 +747,12 @@ Rule severities: native inspection profile (no custom UI).
 | Tekton API | v1 + v1beta1 (deprecated warning) |
 | Extra kinds | StepActions, Pipelines-in-Pipelines, Triggers, custom tasks |
 | Triggers depth | Params only (bindings ↔ template, `$(tt.params.x)`); no interceptor/CEL linting |
-| EventListener view | Header-level graph EventListener → Triggers → bindings/templates → runs → Pipelines, drills into the pipeline graph (§8.4) |
+| EventListener view | Header-level graph EventListener → Triggers → bindings/templates → runs → Pipelines, opens the pipeline graph in its own tab (§8.4) |
 | Duplicated trigger config | TKN-B012, weak warning; bindings, interceptors, near-identical templates and PipelineRun fields; only within one EventListener; triggers only (no cross-Pipeline duplicate detection for now) |
 | Same-name resources | Decided by version (`taskRef.version` vs `app.kubernetes.io/version` label or folder); unknown version = unresolved, never a guess; fixture folders and same-tree preference as heuristics (§6.2) |
 | Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |
 | Tekton semantics | Checked against Tekton/PaC sources: nested and indexed `$(...)` refs, `matrix.include`, refs in inline steps order tasks, pipeline params beat embedded defaults, `workspace:` defaults to the binding name, `properties` → object |
+| Graph navigation | Double-click (not Ctrl+Click) navigates to the YAML; a child pipeline opens in its own graph tab from the context menu, no in-place drill-down |
 | Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
 | Graph preview | Pipeline YAML opens in `TextEditorWithPreview` (via the experimental `TextEditorWithPreviewProvider`), text-only by default; the preview follows the caret within its file |
 | CLI | Never; single Gradle module |

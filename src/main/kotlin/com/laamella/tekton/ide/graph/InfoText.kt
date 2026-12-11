@@ -11,7 +11,7 @@ object InfoText {
     private fun code(s: String) = "<code>${esc(s)}</code>"
 
     const val HINT = "Click a task, or a port to trace where its value comes from and where it goes. " +
-        "Ctrl+Click navigates to the YAML."
+        "Double-click navigates to the YAML."
 
     fun of(graph: PipelineGraph?, s: Selection?): String {
         if (graph == null || s == null) return HINT
