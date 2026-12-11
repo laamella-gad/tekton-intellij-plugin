@@ -37,6 +37,8 @@ data class TaskNode(
     val order: Int,
     /** Why the ref did not resolve, when the resolver says. */
     val why: Unresolved? = null,
+    /** Task sources shadowed by the one [resolved] came from. */
+    val alsoIn: List<String> = emptyList(),
 ) : Node {
     override val title get() = task.name
     override val source get() = task.nameSource
@@ -251,7 +253,8 @@ object GraphBuilder {
 
             val ref = (pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref
             val why = if (resolved == null && ref != null) resolver.whyNot(ref, pt.target is TaskTarget.PipelineByRef) else null
-            nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index, why)
+            val alsoIn = if (resolved != null && ref != null) resolver.alsoIn(ref, pt.target is TaskTarget.PipelineByRef, resolved) else emptyList()
+            nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index, why, alsoIn)
 
             // Edges into this task.
             valueParams(pt).forEach { addValueEdges(it.value, PortRef(pt.name, it.name)) }

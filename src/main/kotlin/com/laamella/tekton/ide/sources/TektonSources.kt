@@ -104,6 +104,27 @@ class TektonSources(private val project: Project) : Disposable {
         return Lookup(null, if (pending) Unresolved.Pending else Unresolved.NoSource)
     }
 
+    /**
+     * Sources other than the winner that would serve [ref] (design §6.2): directory sources whose
+     * index has the name, remote sources whose location matches. [foundIn] is the URL of the file
+     * the ref resolved to; the source holding it (or, for fetched content, the first matching
+     * remote source) is the winner. Uses only the in-memory indexes; never fetches.
+     */
+    fun alsoIn(ref: Ref, wantPipeline: Boolean, foundIn: String): List<Source> {
+        val (kind, name, remote) = when (ref) {
+            is Ref.Local -> Triple(if (wantPipeline) "Pipeline" else ref.kind ?: "Task", ref.name, null)
+            is Ref.Resolver -> Remotes.parse(ref, wantPipeline).let { Triple(it.kind, it.name, it) }
+        }
+        val path = foundIn.removePrefix("file://")
+        val candidates = sources().filter { s ->
+            if (s.type == SourceType.DIR) name != null && dirIndexes[s.location.trim()]?.containsKey("$kind/$name") == true
+            else remote != null && Remotes.serves(s, remote)
+        }
+        val winner = candidates.firstOrNull { it.type == SourceType.DIR && Remotes.under(it.location, path) }
+            ?: candidates.firstOrNull { it.type != SourceType.DIR }.takeIf { Remotes.under(cacheRoot().toString(), path) }
+        return candidates.filter { it != winner }
+    }
+
     // ------------------------------------------------------------------ directories
 
     /** Null while the directory is being scanned. */
@@ -179,7 +200,7 @@ class TektonSources(private val project: Project) : Disposable {
         while (true) {
             val (r, s) = queue.poll() ?: break
             indicator.checkCanceled()
-            indicator.text = "Fetching ${r.name ?: (r as? Remote.Git)?.path ?: ""} from ${s.location}"
+            indicator.text = "Fetching ${r.name ?: Remotes.fileName(r) ?: ""} from ${s.location}"
             try {
                 val text = fetcher.fetch(r, s)
                 val file = cacheFile(r)
@@ -205,7 +226,7 @@ class TektonSources(private val project: Project) : Disposable {
 
     private fun cacheFile(r: Remote): Path {
         val hash = MessageDigest.getInstance("SHA-1").digest(r.cacheKey.toByteArray()).joinToString("") { "%02x".format(it) }
-        val name = (r.name ?: (r as? Remote.Git)?.path?.substringAfterLast('/')?.substringBeforeLast('.') ?: "resource")
+        val name = (r.name ?: Remotes.fileName(r)?.substringBeforeLast('.') ?: "resource")
             .replace(Regex("[^\\w.-]"), "_")
         return cacheRoot().resolve(hash.take(16)).resolve("$name.yaml")
     }

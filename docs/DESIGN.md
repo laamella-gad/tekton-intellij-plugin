@@ -286,6 +286,7 @@ further per-reference action.
 | Git repository | URL or URL prefix, optional default revision | Serves `resolver: git` refs whose `url` (or `serverURL`/`org`/`repo`) starts with the location. The one file the ref names is fetched over HTTPS as a raw file (GitHub `raw.githubusercontent.com`, GitLab `/-/raw/`, Gitea/Forgejo/Bitbucket `/raw/`); no clone, no git binary. Does not serve `name:` refs: use a directory source on a clone for that. |
 | Hub | endpoint (default `https://artifacthub.io`), type `artifact` (default) or `tekton` | Serves `resolver: hub` refs of the same type, with the resolver's defaults (`tekton-catalog-tasks` / `-pipelines` catalogs, `x.y` → `x.y.0` on Artifact Hub). |
 | OCI registry | registry host (+ optional repo prefix) | Serves `resolver: bundles` refs whose image matches. Manifest (or the first of an index) → layer annotated `dev.tekton.image.kind`/`name` → tar or raw (JSON) content. Anonymous, Bearer-token handshake, or `auths` from the docker config file (no credential helpers). |
+| URL prefix | URL prefix | Serves `resolver: http` refs whose `url` starts with the prefix; the file is fetched with a plain GET. An http ref names any URL, so it is only fetched when the user has allowed that prefix: opening a file must not make the IDE contact hosts the file chooses. |
 
 **Scope.** Each source is stored either:
 - **Global** (application level, applies to all projects), or
@@ -318,8 +319,10 @@ For a `taskRef` / `pipelineRef` / StepAction `ref`:
 4. **Project sources**, in configured order.
 5. **Global sources**, in configured order.
 
-First match wins; shadowed candidates in later sources are not reported. Directory sources
-pick among same-named copies by version as below.
+First match wins. Directory sources pick among same-named copies by version as below. The graph
+tooltip lists the other sources that would also serve a resolved ref ("also in", shadowed):
+directory sources whose index has the name and remote sources whose location matches. This never
+fetches, so a matching remote source is listed even if it does not actually hold the file.
 
 **Several resources with the same name in the project index** (e.g. Konflux keeps
 `task/<name>/<version>/` copies side by side) are told apart by version:
@@ -359,8 +362,8 @@ about (no source at all and not ignored) are reported once as "no task source se
 Actions (Alt+Enter on the warning). They change only plugin settings, never the YAML:
 
 - **Add task source…** — opens the source dialog **prefilled from the ref**: git URL from a
-  `resolver: git` ref, hub endpoint for `resolver: hub`, registry from a bundle image, or a
-  directory chooser for plain `name:` refs. User picks scope (Global / Project). On OK the
+  `resolver: git` ref, hub endpoint for `resolver: hub`, registry from a bundle image, URL
+  prefix (the ref's directory) for `resolver: http`, or a directory chooser for plain `name:` refs. User picks scope (Global / Project). On OK the
   source is saved, the ref resolves, and every other ref the source can serve resolves too.
 - **Ignore…** — adds an ignore pattern (this exact ref, or e.g. all `resolver: cluster`) at
   Global or Project scope. It does not insert `# noinspection` comments. Patterns are globs
@@ -370,8 +373,8 @@ Actions (Alt+Enter on the warning). They change only plugin settings, never the 
 ClusterTask refs only get *Ignore*. The graph node shows the reason in its tooltip
 (resolving…, ignored, no source, fetch error) and the file a resolved ref came from.
 
-`resolver: cluster` and `resolver: http` have no matching source type yet; only a local
-directory or git source containing a same-named Task, or *Ignore*, applies.
+`resolver: cluster` has no matching source type; only a directory source containing a
+same-named Task, or *Ignore*, applies.
 
 Tekton Hub is deprecated; the hub resolver defaults to Artifact Hub (`type: artifact`), which is
 also this plugin's default hub source.
@@ -645,8 +648,12 @@ Application level:
 - Offline mode (disables all fetching; cached content still used).
 
 One settings page, *Tools | Tekton Task Sources*, with two tabs (Project / Global), each listing
-sources with add / edit / remove / reorder and an ignore-pattern box. No *Test connection*: an
-Add source on a real ref resolves (or reports the fetch error) right away.
+sources with add / edit / remove / reorder and an ignore-pattern box. The source dialog has a
+*Test* button that contacts only the location typed in it, without fetching any ref: directory →
+number of Tekton resources found; git → the repository URL answers; hub → its API answers; OCI →
+the registry's `/v2/` answers, and with docker config credentials the login handshake succeeds
+(anonymous tokens are handed out per repository only, so a prefix cannot be checked anonymously);
+URL prefix → the host answers.
 
 Rule severities: native inspection profile (no custom UI).
 
@@ -706,9 +713,10 @@ Rule severities: native inspection profile (no custom UI).
 | Graph interaction | Click port pins the value trace, hover shows a tooltip, Ctrl+Click navigates to YAML; no double-click on ports |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
-| External refs | Persistent task sources (dir, git, hub, OCI), global or project scope |
+| External refs | Persistent task sources (dir, git, hub, OCI, URL prefix), global or project scope |
 | Git sources | Raw-file fetch over HTTPS, no clone: one file per ref, no git binary or credentials; name refs need a directory source |
-| `cluster` / `http` resolvers | Only via same-named Task in a dir/git source, else ignorable |
+| `cluster` resolver | Only via same-named Task in a directory source, else ignorable |
+| `http` resolver | Fetched only under a URL prefix source the user added: files must not choose which hosts the IDE contacts |
 | Tekton API | v1 + v1beta1 (deprecated warning) |
 | Extra kinds | StepActions, Pipelines-in-Pipelines, Triggers, custom tasks |
 | Triggers depth | Params only (bindings ↔ template, `$(tt.params.x)`); no interceptor/CEL linting |

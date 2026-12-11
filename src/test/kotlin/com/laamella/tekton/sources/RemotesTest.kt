@@ -23,6 +23,21 @@ class RemotesTest {
     }
 
     @Test
+    fun httpRefsAndUrlSources() {
+        val h = Remotes.parse(ref("http", "url" to "https://raw.example/org/tasks/build.yaml"), false)
+        assertEquals(Remote.Http("https://raw.example/org/tasks/build.yaml", "Task"), h)
+        assertTrue(Remotes.serves(Source(SourceType.URL, "https://raw.example/org/"), h))
+        assertTrue(Remotes.serves(Source(SourceType.URL, "https://raw.example/org"), h))
+        assertFalse(Remotes.serves(Source(SourceType.URL, "https://raw.example/or"), h))
+        assertFalse(Remotes.serves(Source(SourceType.URL, "https://other.example/"), h))
+        assertFalse(Remotes.serves(Source(SourceType.GIT, "https://raw.example/org"), h))
+        assertEquals("http/https://raw.example/org/tasks/build.yaml", Remotes.ignoreKey(ref("http", "url" to "https://raw.example/org/tasks/build.yaml"), false))
+        assertEquals("build.yaml", Remotes.fileName(h))
+        assertTrue(Remotes.under("/a/b/", "/a/b/c.yaml"))
+        assertFalse(Remotes.under("/a/b", "/a/bc.yaml"))
+    }
+
+    @Test
     fun rawUrls() {
         val g = Remote.Git("https://github.com/tektoncd/catalog", null, "task/a.yaml", "Task")
         assertEquals("https://raw.githubusercontent.com/tektoncd/catalog/main/task/a.yaml", Remotes.rawUrl(g, ""))

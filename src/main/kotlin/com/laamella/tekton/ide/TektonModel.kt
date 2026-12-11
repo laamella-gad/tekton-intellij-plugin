@@ -35,6 +35,8 @@ object TektonModel {
         return object : TaskResolver {
             override fun resolve(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).resource
             override fun whyNot(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).why
+            override fun alsoIn(ref: Ref, wantPipeline: Boolean, found: TektonResource) =
+                sources.alsoIn(ref, wantPipeline, found.source.file).map { it.toString() }
         }
     }
 

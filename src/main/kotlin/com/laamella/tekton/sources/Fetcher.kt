@@ -50,7 +50,7 @@ fun interface Http {
 /**
  * Fetches the YAML text a remote ref points at (design §6.1): git as raw files over HTTPS, hub
  * resources through the hub API, bundles from an OCI registry (anonymous, or with credentials
- * from the docker config file).
+ * from the docker config file), http refs with a plain GET.
  */
 class Fetcher(private val http: Http = Http.JDK, private val dockerConfig: Path? = defaultDockerConfig()) {
 
@@ -58,6 +58,7 @@ class Fetcher(private val http: Http = Http.JDK, private val dockerConfig: Path?
         is Remote.Git -> get(Remotes.rawUrl(r, source.option)).text
         is Remote.Hub -> hub(r, source)
         is Remote.Bundle -> bundle(r)
+        is Remote.Http -> get(r.url).text
         is Remote.Other -> throw FetchException("The ${r.resolver} resolver has no task source type")
     }
 
@@ -156,13 +157,65 @@ class Fetcher(private val http: Http = Http.JDK, private val dockerConfig: Path?
                 return basic?.let { "Basic $it" } ?: throw FetchException("${image.registry} requires a login (docker login)")
             val params = Regex("""(\w+)="([^"]*)"""").findAll(challenge).associate { it.groupValues[1] to it.groupValues[2] }
             val realm = params["realm"] ?: throw FetchException("Unsupported authentication challenge from ${image.registry}")
-            val query = listOfNotNull(params["service"]?.let { "service=" + enc(it) }, "scope=" + enc(params["scope"] ?: "repository:${image.repository}:pull"))
+            val scope = params["scope"] ?: image.repository.takeIf { it.isNotEmpty() }?.let { "repository:$it:pull" }
+            val query = listOfNotNull(params["service"]?.let { "service=" + enc(it) }, scope?.let { "scope=" + enc(it) })
             val r = http.get(realm + (if ('?' in realm) "&" else "?") + query.joinToString("&"),
                 basic?.let { mapOf("Authorization" to "Basic $it") } ?: emptyMap())
             if (r.code != 200) throw FetchException(status(r, realm))
             val json = parseJson(r.text, realm)
             val t = (json.get("token") ?: json.get("access_token"))?.asString ?: throw FetchException("No token from $realm")
             return "Bearer $t"
+        }
+    }
+
+    /**
+     * Checks that [source] can be reached, without fetching any ref (design §9, Test button).
+     * Returns a one-line result; throws [FetchException] or an IOException when it cannot.
+     */
+    fun probe(source: Source): String {
+        val loc = source.location.trim()
+        return when (source.type) {
+            SourceType.DIR -> {
+                val root = Path.of(loc)
+                if (!Files.isDirectory(root)) throw FetchException("Not a directory: $loc")
+                val n = DirScanner.scan(root).values.sumOf { it.size }
+                "Found $n Tekton resource" + (if (n == 1) "" else "s") + " in $loc"
+            }
+            SourceType.GIT -> {
+                val url = Remotes.normalizeGitUrl(loc)
+                get(url)
+                "Repository $url is reachable (paths are only checked when a ref uses them)"
+            }
+            SourceType.HUB -> {
+                val base = loc.trimEnd('/').ifEmpty { "https://artifacthub.io" }
+                val url = if (Remotes.hubType(source) == "tekton") "$base/v1/catalogs" else "$base/api/v1/packages/search?kind=7&limit=1"
+                get(url, mapOf("Accept" to "application/json"))
+                "Hub API at $base answers"
+            }
+            SourceType.OCI -> {
+                // The API root needs no repository scope; a prefix is usually not a repository anyway.
+                val first = loc.substringBefore('/')
+                val hosted = first.contains('.') || first.contains(':') || first == "localhost"
+                val host = (if (hosted) first else "docker.io").let { if (it == "docker.io") "registry-1.docker.io" else it }
+                val i = Image(host, "", "")
+                val root = i.base.substringBefore("/v2/") + "/v2/"
+                val r = http.get(root, emptyMap())
+                val challenge = r.header("WWW-Authenticate") ?: ""
+                val shown = if (hosted) host else "docker.io"
+                when {
+                    r.code == 200 -> "Registry $shown answers"
+                    r.code != 401 -> throw FetchException(status(r, root))
+                    credentials(host) != null -> { Auth(i).get(root, emptyMap()); "Registry $shown answers; logged in with your docker config" }
+                    challenge.startsWith("Basic", ignoreCase = true) -> throw FetchException("$shown requires a login (docker login)")
+                    // Anonymous tokens are only handed out per repository: checked when a ref uses one.
+                    else -> "Registry $shown answers (anonymous; repositories are checked when a ref uses them)"
+                }
+            }
+            SourceType.URL -> {
+                if (!loc.startsWith("http://") && !loc.startsWith("https://")) throw FetchException("Not an http(s) URL: $loc")
+                val r = http.get(loc, emptyMap())
+                "Host ${URI(loc).host} answers (HTTP ${r.code} for the prefix itself; files below it are checked when a ref uses them)"
+            }
         }
     }
 

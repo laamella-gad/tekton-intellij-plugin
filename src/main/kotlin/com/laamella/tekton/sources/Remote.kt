@@ -8,11 +8,13 @@ enum class SourceType(val label: String, val locationHint: String, val option: S
     GIT("Git repository", "https://github.com/tektoncd/catalog", "Default revision"),
     HUB("Hub", "https://artifacthub.io", "Hub type (artifact or tekton)"),
     OCI("OCI registry", "ghcr.io/tektoncd/catalog", null),
+    URL("URL prefix", "https://raw.githubusercontent.com/myorg/tasks/", null),
 }
 
 /**
  * A configured place where Tasks and Pipelines live. [location] is a directory, a repository URL
- * (or URL prefix), a hub endpoint, or a registry host with an optional repository prefix.
+ * (or URL prefix), a hub endpoint, a registry host with an optional repository prefix, or the
+ * start of the URLs `resolver: http` refs may fetch.
  */
 data class Source(val type: SourceType, val location: String, val option: String = "") {
     override fun toString() = "${type.label} $location" + if (option.isEmpty()) "" else " ($option)"
@@ -51,7 +53,14 @@ sealed interface Remote {
         override val cacheKey get() = "oci|$image|$name|$kind"
     }
 
-    /** `resolver: cluster` or `http`: nothing to fetch; only a same-named resource in a directory source applies. */
+    /** `resolver: http`: the file at [url]. Only fetched when a URL prefix source allows the host. */
+    data class Http(val url: String, override val kind: String) : Remote {
+        override val name: String? get() = null
+        override val immutable get() = false
+        override val cacheKey get() = "http|$url|$kind"
+    }
+
+    /** `resolver: cluster` and others: nothing to fetch; only a same-named resource in a directory source applies. */
     data class Other(val resolver: String, override val name: String?, override val kind: String) : Remote {
         override val immutable get() = false
         override val cacheKey get() = "other|$resolver|${name ?: ""}|$kind"
@@ -89,7 +98,7 @@ object Remotes {
             }
             "hub" -> Remote.Hub(p["type"] ?: "artifact", p["catalog"], p["name"] ?: "", p["version"], kind)
             "bundles" -> Remote.Bundle(p["bundle"] ?: "", p["name"] ?: "", kind)
-            "http" -> Remote.Other("http", p["url"], kind)
+            "http" -> Remote.Http(p["url"] ?: "", kind)
             else -> Remote.Other(ref.resolver, p["name"], kind)
         }
     }
@@ -108,6 +117,20 @@ object Remotes {
         SourceType.GIT -> r is Remote.Git && prefixMatch(normalizeGitUrl(source.location), r.url)
         SourceType.HUB -> r is Remote.Hub && hubType(source) == r.type
         SourceType.OCI -> r is Remote.Bundle && prefixMatch(source.location.trim().trimEnd('/'), r.image)
+        SourceType.URL -> r is Remote.Http && r.url.startsWith("http") && prefixMatch(source.location.trim().trimEnd('/'), r.url)
+    }
+
+    /** The file name a git or http ref points at. */
+    fun fileName(r: Remote): String? = when (r) {
+        is Remote.Git -> r.path.substringAfterLast('/')
+        is Remote.Http -> r.url.substringBefore('?').substringAfterLast('/')
+        else -> null
+    }.takeIf { !it.isNullOrEmpty() }
+
+    /** True if [path] is [dir] or inside it. */
+    fun under(dir: String, path: String): Boolean {
+        val d = dir.trim().trimEnd('/')
+        return d.isNotEmpty() && (path == d || path.startsWith("$d/"))
     }
 
     fun hubType(source: Source): String = source.option.trim().lowercase().ifEmpty { "artifact" }
@@ -122,6 +145,7 @@ object Remotes {
             is Remote.Git -> r.path
             is Remote.Hub -> r.name
             is Remote.Bundle -> r.name
+            is Remote.Http -> r.url
             is Remote.Other -> r.name ?: ""
         }
     }

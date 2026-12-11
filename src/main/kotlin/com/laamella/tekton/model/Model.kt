@@ -284,6 +284,12 @@ fun interface TaskResolver {
     /** Why [ref] did not resolve; null when there is nothing more to say than "not found". */
     fun whyNot(ref: Ref, wantPipeline: Boolean): Unresolved? = null
 
+    /**
+     * Other task sources that would also serve [ref], which resolved to [found]: shadowed by the
+     * one that won. Labels for display; never fetches.
+     */
+    fun alsoIn(ref: Ref, wantPipeline: Boolean, found: TektonResource): List<String> = emptyList()
+
     companion object {
         val NONE = TaskResolver { _, _ -> null }
 

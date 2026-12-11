@@ -21,6 +21,18 @@ class LiveFetchTest {
     }
 
     @Test
+    fun probes() {
+        live()
+        println(f.probe(Source(SourceType.GIT, "https://github.com/tektoncd/catalog")))
+        println(f.probe(Source(SourceType.HUB, "")))
+        println(f.probe(Source(SourceType.OCI, "ghcr.io/tektoncd/catalog")))
+        println(f.probe(Source(SourceType.OCI, "docker.io/library")))
+        println(f.probe(Source(SourceType.URL, "https://raw.githubusercontent.com/tektoncd/catalog/")))
+        f.fetch(Remote.Http("https://raw.githubusercontent.com/tektoncd/catalog/main/task/git-clone/0.9/git-clone.yaml", "Task"),
+            Source(SourceType.URL, "https://raw.githubusercontent.com/tektoncd/")).let { assertTask(it, "git-clone") }
+    }
+
+    @Test
     fun artifactHub() {
         live()
         assertTask(f.fetch(Remote.Hub("artifact", null, "git-clone", "0.9", "Task"), Source(SourceType.HUB, "")), "git-clone")

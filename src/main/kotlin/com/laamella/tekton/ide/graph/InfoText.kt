@@ -55,6 +55,7 @@ object InfoText {
             }
             n.resolved?.source?.file?.takeIf { n.task.target is TaskTarget.TaskByRef || n.task.target is TaskTarget.PipelineByRef }
                 ?.let { lines += "from" to code(it.substringAfter("://").let { p -> if (p.length > 70) "…" + p.takeLast(69) else p }) }
+            if (n.alsoIn.isNotEmpty()) lines += "also in" to n.alsoIn.joinToString("<br>") { esc(it) } + " <font color='gray'>(shadowed)</font>"
             if (n.isFinally) lines += "section" to "finally"
             if (n.task.runAfter.isNotEmpty()) lines += "runAfter" to code(n.task.runAfter.joinToString(", "))
             n.task.whenExprs.forEach { lines += "when" to code(it.display()) }

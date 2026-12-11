@@ -266,8 +266,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 is Ref.Resolver -> when (why) {
                     is Unresolved.Failed -> s001(Severity.WARNING, "Cannot resolve ${anyRef.display()}: ${why.message}")
                     Unresolved.NoSource -> s001(Severity.WARNING, when (anyRef.resolver) {
-                        "git", "hub", "bundles" -> "No task source serves ${anyRef.display()}; add one or ignore the ref"
-                        "http" -> "Cannot check ${anyRef.display()}: http resolver refs are not fetched; ignore the ref"
+                        "git", "hub", "bundles", "http" -> "No task source serves ${anyRef.display()}; add one or ignore the ref"
                         else -> "No directory source has ${anyRef.display()}; add one or ignore the ref"
                     })
                     else -> {} // PSI-free lint without sources: nothing to say

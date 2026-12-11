@@ -70,6 +70,32 @@ class TektonSourcesTest : BasePlatformTestCase() {
         assertNotNull(resolver.resolve(ref, false))
     }
 
+    fun testShadowedSources() {
+        fun dir(): java.nio.file.Path {
+            val root = Files.createTempDirectory("tasks")
+            Files.writeString(root.resolve("clone.yaml"), "apiVersion: tekton.dev/v1\nkind: Task\nmetadata:\n  name: clone\nspec:\n  steps: []\n")
+            return root
+        }
+        val a = Source(SourceType.DIR, dir().toString())
+        val b = Source(SourceType.DIR, dir().toString())
+        val url = Source(SourceType.URL, "https://raw.example/")
+        ProjectSourcesSettings.getInstance(project).update(listOf(a, b, url), emptyList())
+        val sources = TektonSources.getInstance(project)
+        sources.refresh()
+        val ref = Ref.Local("clone", null, SourceRef.NONE)
+        waitUntil("scan") { sources.resolveLocal(ref, false).resource != null && sources.alsoIn(ref, false, "").size == 2 }
+        val found = sources.resolveLocal(ref, false).resource!!
+        assertTrue(found.source.file, found.source.file.contains(a.location))
+        assertEquals(listOf(b), sources.alsoIn(ref, false, found.source.file))
+        // Found in the project: every source that has it is shadowed.
+        assertEquals(listOf(a, b), sources.alsoIn(ref, false, "file:///elsewhere/clone.yaml"))
+        // Remote sources count without fetching.
+        val http = Ref.Resolver("http", listOf(com.laamella.tekton.model.ParamValue("url",
+            com.laamella.tekton.model.Value.Str("https://raw.example/clone.yaml", SourceRef.NONE), SourceRef.NONE)), SourceRef.NONE)
+        assertEquals(listOf(url), sources.alsoIn(http, false, "file:///elsewhere/clone.yaml"))
+        assertEquals(emptyList<Source>(), sources.alsoIn(http, false, "file://" + TektonSources.cacheRoot().resolve("x/clone.yaml")))
+    }
+
     fun testBundleLayersAreJson() {
         // OCI bundle layers hold the resource as JSON, which the YAML loader reads as flow mappings.
         val f = myFixture.configureByText("b.yaml",

@@ -23,6 +23,44 @@ class FetcherTest {
     private val yaml = "apiVersion: tekton.dev/v1\nkind: Task\nmetadata:\n  name: git-clone\n"
 
     @Test
+    fun httpRef() {
+        val f = Fetcher(FakeHttp(mapOf("https://raw.example/t.yaml" to { _ -> ok(yaml) })), null)
+        assertEquals(yaml, f.fetch(Remote.Http("https://raw.example/t.yaml", "Task"), Source(SourceType.URL, "https://raw.example/")))
+    }
+
+    @Test
+    fun probes() {
+        val http = FakeHttp(mapOf(
+            "https://github.com/o/r" to { _ -> ok("<html>") },
+            "https://artifacthub.io/api/v1/packages/search?kind=7&limit=1" to { _ -> ok("{}") },
+            "https://hub.example/v1/catalogs" to { _ -> ok("{}") },
+            "https://ghcr.io/v2/" to { h -> if (h["Authorization"] == "Bearer t") ok("{}") else
+                HttpResponse(401, mapOf("WWW-Authenticate" to "Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\""), ByteArray(0)) },
+            "https://ghcr.io/token?service=ghcr.io" to { _ -> ok("""{"token":"t"}""") },
+            "https://raw.example/org/" to { _ -> HttpResponse(400, emptyMap(), ByteArray(0)) },
+        ))
+        val f = Fetcher(http, null)
+        assertEquals("Repository https://github.com/o/r is reachable (paths are only checked when a ref uses them)",
+            f.probe(Source(SourceType.GIT, "git@github.com:o/r.git")))
+        assertEquals("Hub API at https://artifacthub.io answers", f.probe(Source(SourceType.HUB, "")))
+        assertEquals("Hub API at https://hub.example answers", f.probe(Source(SourceType.HUB, "https://hub.example/", "tekton")))
+        assertEquals("Registry ghcr.io answers (anonymous; repositories are checked when a ref uses them)", f.probe(Source(SourceType.OCI, "ghcr.io/tektoncd/catalog")))
+        val config = Files.createTempFile("docker", ".json")
+        Files.writeString(config, """{"auths":{"ghcr.io":{"auth":"dTpw"}}}""")
+        assertEquals("Registry ghcr.io answers; logged in with your docker config", Fetcher(http, config).probe(Source(SourceType.OCI, "ghcr.io/x")))
+        assertEquals("Basic dTpw", http.calls.last { it.first.contains("/token") }.second["Authorization"])
+        assertEquals("Host raw.example answers (HTTP 400 for the prefix itself; files below it are checked when a ref uses them)",
+            f.probe(Source(SourceType.URL, "https://raw.example/org/")))
+        assertEquals("Not found: https://github.com/o/missing", assertFailsWith<FetchException> { f.probe(Source(SourceType.GIT, "https://github.com/o/missing")) }.message)
+        assertFailsWith<FetchException> { f.probe(Source(SourceType.URL, "raw.example/org")) }
+
+        val dir = Files.createTempDirectory("probe")
+        Files.writeString(dir.resolve("t.yaml"), yaml)
+        assertEquals("Found 1 Tekton resource in $dir", f.probe(Source(SourceType.DIR, dir.toString())))
+        assertFailsWith<FetchException> { f.probe(Source(SourceType.DIR, dir.resolve("nope").toString())) }
+    }
+
+    @Test
     fun hubArtifactAndTekton() {
         val http = FakeHttp(mapOf(
             "https://artifacthub.io/api/v1/packages/tekton-task/tekton-catalog-tasks/git-clone/0.9.0" to { _ -> ok("""{"data":{"manifestRaw":${com.google.gson.Gson().toJson(yaml)}}}""") },

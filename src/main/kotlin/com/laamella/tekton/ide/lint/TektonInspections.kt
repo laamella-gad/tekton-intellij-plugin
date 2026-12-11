@@ -67,7 +67,7 @@ abstract class TektonInspection(private val category: LintCategory) : LocalInspe
 
     private fun fixes(f: Finding): Array<LocalQuickFix> {
         val (ref, wantPipeline) = f.unresolved ?: return LocalQuickFix.EMPTY_ARRAY
-        if ((ref as? com.laamella.tekton.model.Ref.Local)?.kind == "ClusterTask" || (ref as? com.laamella.tekton.model.Ref.Resolver)?.resolver == "http")
+        if ((ref as? com.laamella.tekton.model.Ref.Local)?.kind == "ClusterTask")
             return arrayOf(IgnoreRefFix(ref, wantPipeline))
         return arrayOf(AddSourceFix(ref, wantPipeline), IgnoreRefFix(ref, wantPipeline))
     }
