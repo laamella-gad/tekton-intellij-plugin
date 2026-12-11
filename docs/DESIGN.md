@@ -476,6 +476,8 @@ changes; it catches up when shown.
 Node-editor style: every task is a box with **input ports** (its params) on the left and **output
 ports** (its results) on the right. Data edges run from a result port to the param port that
 consumes it, so the flow of values through the pipeline is visible.
+Execution-status refs in finally tasks (`$(tasks.t.status)`, `$(tasks.t.reason)`) draw a data edge
+from task t's header; the aggregate `$(tasks.status)` draws one from every non-finally task.
 
 ```
 ┌ Tekton ─────────────────────────────────────────────────────────────────────────────────────────┐

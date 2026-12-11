@@ -121,6 +121,53 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals(listOf("STATUS", "TEST_OUTPUT"), (g.node("a") as TaskNode).outputs.map { it.name })
     }
 
+    fun testTaskStatusRefsAreEdges() {
+        // from tektoncd-pipeline examples/v1/pipelineruns/pipelinerun-task-execution-status.yaml
+        val f = myFixture.addFileToProject("status.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: status
+            spec:
+              tasks:
+                - name: task1
+                  taskSpec: {steps: [{image: alpine}]}
+                - name: task2
+                  taskSpec: {steps: [{image: alpine}]}
+              finally:
+                - name: task3
+                  params:
+                    - name: task1Status
+                      value: "$(tasks.task1.status)"
+                  taskSpec:
+                    params: [{name: task1Status}]
+                    steps: [{image: alpine}]
+                - name: task4
+                  params:
+                    - name: aggregateStatus
+                      value: "$(tasks.status)"
+                  taskSpec:
+                    params: [{name: aggregateStatus}]
+                    steps: [{image: alpine}]
+                - name: task5
+                  when:
+                    - input: "$(tasks.task2.reason)"
+                      operator: in
+                      values: ["Failed"]
+                  taskSpec:
+                    steps:
+                      - image: alpine
+                        script: echo $(tasks.task1.status)
+        """.trimIndent()) as YAMLFile
+        val g = TektonModel.graph(project, PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().single(), f)
+        fun from(to: String, kind: EdgeKind) = g.edges.filter { it.to.node == to && it.kind == kind }.map { it.from }.toSet()
+        assertEquals(setOf(PortRef("task1", null)), from("task3", EdgeKind.DATA))
+        assertEquals(setOf(PortRef("task1", null), PortRef("task2", null)), from("task4", EdgeKind.DATA)) // all dag tasks, no finally ones
+        assertEquals(setOf(PortRef("task2", null)), from("task5", EdgeKind.WHEN))
+        assertEquals(setOf(PortRef("task1", null)), from("task5", EdgeKind.DATA))
+        assertEquals(PortState.BOUND, (g.node("task3") as TaskNode).inputs.single().state)
+    }
+
     fun testTektonSemanticsFromReview() {
         val f = myFixture.addFileToProject("sem.yaml", """
             apiVersion: tekton.dev/v1

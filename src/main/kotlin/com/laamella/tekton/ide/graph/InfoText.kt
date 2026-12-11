@@ -83,7 +83,7 @@ object InfoText {
         p.expression?.let { lines += (if (ws) "bound to" else "value") to code(it) }
         val edges = graph.edges
         val from = edges.filter { it.to.node == n.id && it.to.port == p.name && (it.kind == EdgeKind.WORKSPACE) == ws }
-            .map { it.from.node.pretty() + (it.from.port?.let { pt -> ".$pt" } ?: "") }
+            .map { it.from.node.pretty() + (it.from.port?.let { pt -> ".$pt" } ?: if (it.kind == EdgeKind.DATA) " (status)" else "") }
         val to = edges.filter { it.from.node == n.id && it.from.port == p.name }
             .map { it.to.node.pretty() + (it.to.port?.let { pt -> ".$pt" } ?: " (${it.kind.name.lowercase().replace('_', ' ')})") }
         if (side == PortSide.IN && from.isNotEmpty()) lines += "comes from" to code(from.joinToString(", "))

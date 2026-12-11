@@ -136,6 +136,11 @@ object GraphBuilder {
         }
         pipeline.results.forEach { r -> r.value.strings().forEach { scanRefs(it.text) } }
 
+        // `$(tasks.t.status)`/`reason` come from task t as a whole; `$(tasks.status)` from every non-finally task.
+        val dagTasks = pipeline.tasks.map { it.name }
+        fun statusSources(ref: VarRef.TaskStatus, self: String): List<PortRef> =
+            (if (ref.task == null) dagTasks else listOf(ref.task).filter { it in taskNames }).filter { it != self }.map { PortRef(it, null) }
+
         fun addValueEdges(value: Value, to: PortRef) {
             for (s in value.strings()) {
                 for (ref in VarRefs.find(s.text)) {
@@ -145,6 +150,7 @@ object GraphBuilder {
                             val kind = if (to.node == RESULTS) EdgeKind.PIPELINE_RESULT else EdgeKind.DATA
                             edges += Edge(PortRef(ref.task, ref.result), to, kind, s.text)
                         }
+                        is VarRef.TaskStatus -> statusSources(ref, to.node).forEach { edges += Edge(it, to, EdgeKind.DATA, s.text) }
                         else -> {}
                     }
                 }
@@ -269,6 +275,7 @@ object GraphBuilder {
                     edges += Edge(PortRef(ref.task, ref.result), PortRef(pt.name, null), EdgeKind.DATA, t.text)
                 is VarRef.Param -> if (ref.name !in inlineDeclared && ref.name in pipelineParams && ref.name !in passed)
                     edges += Edge(PortRef(PARAMS, ref.name), PortRef(pt.name, null), EdgeKind.PIPELINE_PARAM, t.text)
+                is VarRef.TaskStatus -> statusSources(ref, pt.name).forEach { edges += Edge(it, PortRef(pt.name, null), EdgeKind.DATA, t.text) }
                 else -> {}
             }
             pt.runAfter.filter { it in taskNames }.forEach {
@@ -277,11 +284,12 @@ object GraphBuilder {
             for (w in pt.whenExprs) {
                 for (text in w.texts()) for (ref in VarRefs.find(text)) {
                     val from = when (ref) {
-                        is VarRef.Param -> PortRef(PARAMS, ref.name)
-                        is VarRef.TaskResult -> if (ref.task in taskNames) PortRef(ref.task, ref.result) else null
-                        else -> null
+                        is VarRef.Param -> listOf(PortRef(PARAMS, ref.name))
+                        is VarRef.TaskResult -> if (ref.task in taskNames) listOf(PortRef(ref.task, ref.result)) else emptyList()
+                        is VarRef.TaskStatus -> statusSources(ref, pt.name)
+                        else -> emptyList()
                     }
-                    if (from != null) edges += Edge(from, PortRef(pt.name, null), EdgeKind.WHEN, w.display())
+                    from.forEach { edges += Edge(it, PortRef(pt.name, null), EdgeKind.WHEN, w.display()) }
                 }
             }
             (pt.workspaces + propagatedWs).forEach { b ->
