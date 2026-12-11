@@ -31,7 +31,7 @@ class LintContext(
     val lenient: Boolean = false,
 )
 
-/** Static definition lint, rules TKN-S001..S021 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
+/** Static definition lint, rules TKN-S001..S023 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
 object Lint {
     fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
         "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
@@ -321,9 +321,10 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
 
     // ---- Pipeline scope ----
 
-    inner class PipelineChecker(val p: Pipeline) {
-        val params = p.params.map { it.name }.toSet()
-        val ws = p.workspaces.map { it.name }.toSet()
+    /** [extraParams]/[extraWs]: what an embedded `pipelineSpec` receives from its parent without declaring it. */
+    inner class PipelineChecker(val p: Pipeline, extraParams: Set<String> = emptySet(), extraWs: Set<String> = emptySet()) {
+        val params = p.params.map { it.name }.toSet() + extraParams
+        val ws = p.workspaces.map { it.name }.toSet() + extraWs
         val byName = p.allTasks.associateBy { it.name }
         val finallyNames = p.finally.map { it.name }.toSet()
         private val resolved = HashMap<String, TektonResource?>()
@@ -371,7 +372,19 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             whens(pt)
             matrix(pt)
             val embedded = pt.target is TaskTarget.InlineTask || pt.target is TaskTarget.InlinePipeline
-            if (target is Task) paramsAndWorkspaces(pt, target, embedded)
+            when (target) {
+                is Task -> paramsAndWorkspaces(pt, if (embedded) "The task spec" else "Task '${target.name}'",
+                    target.params, target.workspaces, KeyUse(target.texts.map { it.text }), embedded)
+                is Pipeline -> {
+                    paramsAndWorkspaces(pt, if (embedded) "The pipeline spec" else "Pipeline '${target.name}'",
+                        target.params.filter { !it.implicit }, target.workspaces.filter { !it.implicit }, null, embedded)
+                    // TKN-S023: Tekton rejects pipelineRef/pipelineSpec unless enable-api-fields is alpha.
+                    add("TKN-S023", Severity.WEAK, "Pipelines-in-Pipelines is an alpha feature (needs enable-api-fields: alpha)", pt.nameSource)
+                    if (pt.target is TaskTarget.PipelineByRef) pipelineCycle(pt, target)
+                }
+                else -> if (pt.target is TaskTarget.PipelineByRef || pt.target is TaskTarget.InlinePipeline)
+                    add("TKN-S023", Severity.WEAK, "Pipelines-in-Pipelines is an alpha feature (needs enable-api-fields: alpha)", pt.nameSource)
+            }
             pt.workspaces.forEach { b ->
                 if (b.workspace != null && b.workspace !in ws)
                     add("TKN-S006", Severity.ERROR, "No pipeline workspace '${b.workspace}'", b.source)
@@ -398,6 +411,33 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 taskBody(spec, params + passed, ws + pt.workspaces.map { it.name }, standalone = false)
                 for (text in spec.texts) for (r in VarRefs.find(text.text))
                     if (r is VarRef.TaskResult || r is VarRef.TaskStatus) pipelineRef(r, text.source, pt, inResults = false)
+            }
+            // An embedded pipelineSpec is checked like a Pipeline, receiving the parent's params and workspaces.
+            (pt.target as? TaskTarget.InlinePipeline)?.spec?.let { spec ->
+                PipelineChecker(spec, params + pt.params.map { it.name }, ws + pt.workspaces.map { it.name }).check()
+            }
+        }
+
+        /** TKN-S022: [child], run by [pt], runs this pipeline again, directly or further down. */
+        fun pipelineCycle(pt: PipelineTask, child: Pipeline) {
+            fun key(q: Pipeline) = "${q.source.file}#${q.name}"
+            val seen = HashSet<String>()
+            fun walk(q: Pipeline, path: List<String>): List<String>? {
+                if (key(q) == key(p)) return path
+                if (!seen.add(key(q))) return null
+                for (c in q.allTasks) {
+                    val next = when (val t = c.target) {
+                        is TaskTarget.PipelineByRef -> ctx.resolver.resolve(t.ref, true) as? Pipeline
+                        is TaskTarget.InlinePipeline -> t.spec
+                        else -> null
+                    } ?: continue
+                    walk(next, path + next.name)?.let { return it }
+                }
+                return null
+            }
+            walk(child, listOf(p.name, child.name))?.let {
+                add("TKN-S022", Severity.ERROR, "Pipelines form a cycle: ${it.joinToString(" → ")}",
+                    ((pt.target as TaskTarget.PipelineByRef).ref).source)
             }
         }
 
@@ -440,24 +480,26 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             }
         }
 
-        fun paramsAndWorkspaces(pt: PipelineTask, t: Task, embedded: Boolean) {
+        /**
+         * S002-S004, S006 for what [pt] runs: a Task, or a child Pipeline. [used] says which object
+         * param keys the target reads (null: unknown, skip that check).
+         */
+        fun paramsAndWorkspaces(pt: PipelineTask, what: String, tParams: List<ParamSpec>, tWorkspaces: List<WorkspaceDecl>, used: KeyUse?, embedded: Boolean) {
             val matrixParams = (pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList())
             val supplied = (pt.params + matrixParams).map { it.name }.toSet() + (if (embedded) params else emptySet())
-            val what = if (embedded) "The task spec" else "Task '${t.name}'"
-            t.params.filter { it.default == null && it.name !in supplied }.forEach {
+            tParams.filter { it.default == null && it.name !in supplied }.forEach {
                 add("TKN-S002", Severity.ERROR, "$what requires param '${it.name}', which is not passed", pt.nameSource)
             }
-            val declared = t.params.associateBy { it.name }
+            val declared = tParams.associateBy { it.name }
             if (!embedded) (pt.params + matrixParams).filter { it.name !in declared }.forEach {
                 add("TKN-S003", Severity.WARNING, "$what declares no param '${it.name}'", it.nameSource)
             }
-            val used = KeyUse(t.texts.map { it.text })
             for (pv in pt.params) declared[pv.name]?.let { paramValue(it, pv, used) }
             val bound = pt.workspaces.map { it.name }.toSet()
-            t.workspaces.filter { !it.optional && it.name !in bound && !(embedded && it.name in ws) }.forEach {
+            tWorkspaces.filter { !it.optional && it.name !in bound && !(embedded && it.name in ws) }.forEach {
                 add("TKN-S006", Severity.ERROR, "$what needs workspace '${it.name}', which is not bound", pt.nameSource)
             }
-            if (!embedded) pt.workspaces.filter { b -> t.workspaces.none { it.name == b.name } }.forEach {
+            if (!embedded) pt.workspaces.filter { b -> tWorkspaces.none { it.name == b.name } }.forEach {
                 add("TKN-S006", Severity.WARNING, "$what declares no workspace '${it.name}'", it.nameSource)
             }
         }

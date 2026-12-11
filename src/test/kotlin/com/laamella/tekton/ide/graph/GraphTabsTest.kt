@@ -41,6 +41,35 @@ class GraphTabsTest : BasePlatformTestCase() {
         assertNull(tabs.getEditorTabTitle(project, build))
     }
 
+    fun testEmbeddedChildPipelineOpensInItsOwnTab() {
+        val parent = myFixture.addFileToProject("parent.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: parent
+            spec:
+              tasks:
+                - name: child
+                  pipelineSpec:
+                    tasks:
+                      - name: inner
+                        taskSpec:
+                          steps:
+                            - image: alpine
+        """.trimIndent()).virtualFile
+        val provider = FileEditorProvider.EP_FILE_EDITOR_PROVIDER.extensionList.filterIsInstance<TektonGraphEditorProvider>().single()
+        val editor = provider.createEditor(project, TektonGraphFile(GraphTarget("Pipeline", "child", parent.url))) as TektonGraphEditor
+        try {
+            repeat(3) {
+                com.intellij.openapi.application.impl.NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+                com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            }
+            assertEquals("child", editor.panel.target?.name)
+        } finally {
+            Disposer.dispose(editor)
+        }
+    }
+
     fun testSameNamedPipelinesGetTheirVersionInTheTitle() {
         val urls = listOf("0.1", "0.2", "0.3").map { myFixture.addFileToProject("task/check/$it/tests/p.yaml", pipeline("check")).virtualFile.url }
         val other = myFixture.addFileToProject("unique.yaml", pipeline("unique")).virtualFile.url

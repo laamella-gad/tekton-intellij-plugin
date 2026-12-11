@@ -171,6 +171,7 @@ class TektonGraphPanel(
             val pipelines = PsiLoader.load(file).map { it.resource }.filter { it is Pipeline || it is PipelineRun }
             // a followed file keeps its pipeline while it exists, else falls back to the first one
             val r = pipelines.firstOrNull { wanted != null && it.kind == wanted.kind && it.name == wanted.name }
+                ?: wanted?.takeIf { it.kind == "Pipeline" }?.let { w -> embeddedPipelines(pipelines).firstOrNull { it.name == w.name } }
                 ?: (if (follow != null) pipelines.firstOrNull() else null)
                 ?: return@nonBlocking null
             val shown = GraphTarget(r.kind, r.name, r.source.file)
@@ -185,6 +186,16 @@ class TektonGraphPanel(
         }.submit(AppExecutorUtil.getAppExecutorService())
     }
 
+
+    /** Every `pipelineSpec` embedded in a pipeline task, at any depth; named after its pipeline task. */
+    private fun embeddedPipelines(top: List<TektonResource>): List<Pipeline> {
+        val out = ArrayList<Pipeline>()
+        fun walk(p: Pipeline?) {
+            p?.allTasks?.forEach { pt -> (pt.target as? TaskTarget.InlinePipeline)?.spec?.let { out += it; walk(it) } }
+        }
+        top.forEach { walk(it as? Pipeline ?: (it as? PipelineRun)?.pipelineSpec) }
+        return out
+    }
 
     // ------------------------------------------------------------------ following the editor
 

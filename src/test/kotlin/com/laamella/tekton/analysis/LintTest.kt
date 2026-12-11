@@ -499,6 +499,67 @@ class LintTest : BasePlatformTestCase() {
         assertEquals("stepaction/missing-action", com.laamella.tekton.sources.Remotes.ignoreKey(missing.unresolved!!.first, false))
     }
 
+    fun testPipelinesInPipelines() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: parent
+            spec:
+              params:
+                - name: repo
+              workspaces:
+                - name: src
+              tasks:
+                - name: child
+                  pipelineRef:
+                    name: child
+                  params:
+                    - name: extra
+                      value: x
+                  workspaces:
+                    - name: other
+                      workspace: src
+                - name: embedded
+                  pipelineSpec:
+                    tasks:
+                      - name: t
+                        taskSpec:
+                          steps:
+                            - image: alpine
+                              script: echo $(params.repo) $(params.inner) $(params.nope)
+                  params:
+                    - name: inner
+                      value: y
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: child
+            spec:
+              params:
+                - name: url
+              workspaces:
+                - name: ws
+              tasks:
+                - name: back
+                  pipelineRef:
+                    name: parent
+                  params:
+                    - name: repo
+                      value: $(params.url)
+                  workspaces:
+                    - name: src
+                      workspace: ws
+        """)
+        assertEquals(listOf("Pipeline 'child' requires param 'url', which is not passed"), fs.of("TKN-S002"))
+        assertEquals(listOf("Pipeline 'child' declares no param 'extra'"), fs.of("TKN-S003"))
+        assertEquals(listOf("Pipeline 'child' needs workspace 'ws', which is not bound", "Pipeline 'child' declares no workspace 'other'"), fs.of("TKN-S006"))
+        assertEquals(listOf("Param 'nope' is not declared"), fs.of("TKN-S005"))
+        assertEquals(listOf("Pipelines form a cycle: parent → child → parent", "Pipelines form a cycle: child → parent → child"), fs.of("TKN-S022"))
+        assertEquals(3, fs.of("TKN-S023").size)
+    }
+
     fun testUnresolvedRefStates() {
         val f = myFixture.configureByText("u.yaml", """
             apiVersion: tekton.dev/v1
