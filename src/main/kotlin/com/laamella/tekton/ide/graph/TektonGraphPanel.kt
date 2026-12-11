@@ -9,11 +9,13 @@ import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
-import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.SimpleToolWindowPanel
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.*
 import com.intellij.ui.JBColor
@@ -33,6 +35,7 @@ import com.laamella.tekton.model.*
 import org.jetbrains.yaml.psi.YAMLFile
 import java.awt.BorderLayout
 import java.awt.FlowLayout
+import java.awt.event.HierarchyEvent
 import javax.swing.JPanel
 
 /** A Pipeline or PipelineRun shown in a graph tab. */
@@ -62,8 +65,20 @@ data class GraphTarget(val kind: String, val name: String, val fileUrl: String) 
     }
 }
 
-/** Content of the graph editor tab of one Pipeline or PipelineRun (design §8.1). */
-class TektonGraphPanel(private val project: Project, val target: GraphTarget) : SimpleToolWindowPanel(false, true), Disposable {
+/**
+ * The graph view (design §8.1). In a graph tab it shows one fixed Pipeline or PipelineRun ([initial]).
+ * As the preview of a split editor ([follow] set) it shows the pipeline of that file under the caret,
+ * or else the file's first one.
+ */
+class TektonGraphPanel(
+    private val project: Project,
+    initial: GraphTarget?,
+    private val follow: VirtualFile? = null,
+) : SimpleToolWindowPanel(false, true), Disposable {
+    /** The shown Pipeline or PipelineRun; null while a followed file has none. */
+    var target: GraphTarget? = initial
+        private set
+
     private val graph = GraphComponent(project)
     private val info = JBLabel(InfoText.HINT)
     private val crumb = JBLabel()
@@ -161,23 +176,30 @@ class TektonGraphPanel(private val project: Project, val target: GraphTarget) : 
     /** Key of the shown graph for stored node positions: the selected resource plus the drill-down path. */
     private var graphKey: String? = null
 
-    private fun keyOf(inner: Pipeline?): String =
+    private fun keyOf(target: GraphTarget, inner: Pipeline?): String =
         "${target.fileUrl}#${target.kind}/${target.name}" + (if (inner == null) "" else (stack.map { it.first } + inner.name).joinToString(">", ">"))
 
     private fun rebuild(keepSelection: Boolean) {
         val inner = drilled
-        val key = keyOf(inner)
-        ReadAction.nonBlocking<PipelineGraph?> {
-            val file = VirtualFileManager.getInstance().findFileByUrl(target.fileUrl)?.let { PsiManager.getInstance(project).findFile(it) } as? YAMLFile
+        val wanted = target
+        ReadAction.nonBlocking<Pair<GraphTarget, PipelineGraph?>?> {
+            val vf = follow ?: wanted?.let { VirtualFileManager.getInstance().findFileByUrl(it.fileUrl) } ?: return@nonBlocking null
+            val file = PsiManager.getInstance(project).findFile(vf) as? YAMLFile ?: return@nonBlocking null
+            val pipelines = PsiLoader.load(file).map { it.resource }.filter { it is Pipeline || it is PipelineRun }
+            // a followed file keeps its pipeline while it exists, else falls back to the first one
+            val r = pipelines.firstOrNull { wanted != null && it.kind == wanted.kind && it.name == wanted.name }
+                ?: (if (follow != null) pipelines.firstOrNull() else null)
                 ?: return@nonBlocking null
-            if (inner != null) return@nonBlocking TektonModel.graph(project, inner, file)
-            val r = PsiLoader.load(file).map { it.resource }.firstOrNull { it.kind == target.kind && it.name == target.name }
-                ?: return@nonBlocking null
-            TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
-        }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { g ->
+            val shown = GraphTarget(r.kind, r.name, r.source.file)
+            if (inner != null && shown == wanted) return@nonBlocking shown to TektonModel.graph(project, inner, file)
+            shown to TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
+        }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { result ->
+            val shown = result?.first
+            if (shown != wanted) { target = shown; stack.clear(); drilled = null; crumb.text = "" }
+            val key = shown?.let { keyOf(it, drilled) }
             graphKey = key
-            graph.setGraph(g, keepSelection, TektonViewSettings.getInstance(project).offsets(key))
-            if (!keepSelection) info.text = "<html>${InfoText.HINT}</html>"
+            graph.setGraph(result?.second, keepSelection && shown == wanted, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap())
+            if (!keepSelection || shown != wanted) info.text = "<html>${InfoText.HINT}</html>"
         }.submit(AppExecutorUtil.getAppExecutorService())
     }
 
@@ -213,28 +235,49 @@ class TektonGraphPanel(private val project: Project, val target: GraphTarget) : 
             private fun changed(f: PsiFile?) {
                 if (f != null && f !is YAMLFile) return
                 alarm.cancelAllRequests()
-                alarm.addRequest({ ApplicationManager.getApplication().invokeLater({ rebuild(keepSelection = true) }, ModalityState.any()) }, 500)
+                alarm.addRequest({ ApplicationManager.getApplication().invokeLater({ changed() }, ModalityState.any()) }, 500)
             }
         }, this)
 
-        project.messageBus.connect(this).subscribe(TektonSourcesListener.TOPIC, TektonSourcesListener { rebuild(keepSelection = true) })
+        project.messageBus.connect(this).subscribe(TektonSourcesListener.TOPIC, TektonSourcesListener { changed() })
+        addHierarchyListener { e ->
+            if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && isShowing && stale) changed()
+        }
         EditorFactory.getInstance().eventMulticaster.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
-                if (event.editor.project == project) followCaret()
+                if (event.editor.project == project) followCaret(event.editor)
             }
         }, this)
     }
 
-    /** Caret in a Task → select the nodes using it (design §8.1). */
-    private fun followCaret() {
-        val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return
-        val vf = FileEditorManager.getInstance(project).selectedFiles.firstOrNull() ?: return
+    /** Set when the YAML or the sources changed while the graph was hidden (a background tab, a text-only split editor). */
+    private var stale = false
+
+    /** Rebuilds after a change, or postpones it until the graph is shown, so hidden graphs cost nothing. */
+    private fun changed() {
+        stale = !isShowing
+        if (!stale) rebuild(keepSelection = true)
+    }
+
+    /**
+     * Caret in a Task → select the nodes using it; caret in another Pipeline/PipelineRun of the
+     * followed file → show that one (design §8.1).
+     */
+    private fun followCaret(editor: Editor) {
+        val vf = FileDocumentManager.getInstance().getFile(editor.document) ?: return
         val offset = editor.caretModel.offset
         ReadAction.nonBlocking<TektonResource?> {
             val f = PsiManager.getInstance(project).findFile(vf) as? YAMLFile ?: return@nonBlocking null
             PsiLoader.load(f).firstOrNull { it.document.textRange.containsOffset(offset) }?.resource
         }.expireWith(this).finishOnUiThread(ModalityState.any()) { r ->
-            if (r == null) return@finishOnUiThread
+            if ((r is Pipeline || r is PipelineRun) && vf == follow) {
+                val t = GraphTarget(r.kind, r.name, r.source.file)
+                if (t != target) {
+                    target = t; stack.clear(); drilled = null; crumb.text = ""
+                    if (isShowing) rebuild(keepSelection = false) else stale = true
+                }
+                return@finishOnUiThread
+            }
             if (r !is Task) return@finishOnUiThread
             val node = graph.graph?.taskNodes?.firstOrNull { (it.resolved as? Task)?.name == r.name }
             if (node != null && graph.selection?.node != node.id) graph.select(Selection.OfNode(node.id))

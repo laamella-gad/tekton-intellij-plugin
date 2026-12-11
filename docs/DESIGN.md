@@ -462,6 +462,17 @@ pipeline; same-named pipelines in different folders get the differing folders ap
 Pipeline/PipelineRun `kind:` line. A tab always shows its own
 pipeline; it follows the caret only to select the nodes using the Task under it.
 
+YAML files with a Pipeline or PipelineRun also open in a split editor, like Markdown: three
+buttons switch between text, text + graph and graph. It opens text-only; the IDE remembers the
+layout per file. The preview shows the pipeline under the caret, or the file's first one, so a
+multi-document file switches graphs as the caret moves. Which files get it is decided by a quick
+text check for a top-level `kind: Pipeline`/`PipelineRun` when the file opens (works while
+indexing); a file that becomes a pipeline later gets it when reopened. The separate tabs remain
+for a full-width graph or one dragged out into its own window.
+
+A hidden graph (a background tab, a text-only split editor) does not rebuild on YAML or source
+changes; it catches up when shown.
+
 Node-editor style: every task is a box with **input ports** (its params) on the left and **output
 ports** (its results) on the right. Data edges run from a result port to the param port that
 consumes it, so the flow of values through the pipeline is visible.
@@ -712,9 +723,6 @@ Rule severities: native inspection profile (no custom UI).
   a gutter icon on the Task's `kind:` line listing the pipelines and the `taskRef`s that resolve to it,
   and *Find Usages* on the Task name. Must use the same resolver as the graph (§6.2), so a ref counts
   only if it really resolves to this Task, not merely to one with the same name.
-- **Split editor with graph preview:** Tekton YAML opens in a `TextEditorWithPreview` (text / text +
-  graph / graph, like Markdown), text-only by default, the preview showing the pipeline under the
-  caret. Complements the separate graph tabs (§8.1).
 
 ## 13. Decisions log
 
@@ -744,6 +752,7 @@ Rule severities: native inspection profile (no custom UI).
 | Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |
 | Tekton semantics | Checked against Tekton/PaC sources: nested and indexed `$(...)` refs, `matrix.include`, refs in inline steps order tasks, pipeline params beat embedded defaults, `workspace:` defaults to the binding name, `properties` → object |
 | Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
+| Graph preview | Pipeline YAML opens in `TextEditorWithPreview` (via the experimental `TextEditorWithPreviewProvider`), text-only by default; the preview follows the caret within its file |
 | CLI | Never; single Gradle module |
 | Distribution / license | JetBrains Marketplace, Apache-2.0 |
 

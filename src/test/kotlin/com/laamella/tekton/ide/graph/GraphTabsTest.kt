@@ -30,7 +30,7 @@ class GraphTabsTest : BasePlatformTestCase() {
         assertFalse(provider.accept(project, build))
         val editors = files.map { assertTrue(provider.accept(project, it)); provider.createEditor(project, it) as TektonGraphEditor }
         try {
-            assertEquals(listOf("build", "deploy"), editors.map { it.panel.target.name })
+            assertEquals(listOf("build", "deploy"), editors.map { it.panel.target?.name })
         } finally {
             editors.forEach { Disposer.dispose(it) }
         }
