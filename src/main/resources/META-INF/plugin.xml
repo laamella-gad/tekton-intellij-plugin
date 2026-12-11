@@ -5,7 +5,7 @@
     <description><![CDATA[
         Visualizes Tekton Pipelines as a data-flow graph and shows problems in Tekton YAML.
         <ul>
-            <li>Tekton Graph editor tab: tasks, run order, parameter and result flow, when-guards and workspaces.</li>
+            <li>Tekton Graph editor tabs, one per pipeline: tasks, run order, parameter and result flow, when-guards and workspaces.</li>
             <li>Click a port to trace where a value comes from and where it goes; Ctrl+Click navigates to the YAML.</li>
             <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
             <li>Inspections for unresolved references, param and workspace mismatches, pipeline structure,
@@ -23,6 +23,7 @@
     <extensions defaultExtensionNs="com.intellij">
         <fileBasedIndex implementation="com.laamella.tekton.loader.TektonResourceIndex"/>
         <fileEditorProvider implementation="com.laamella.tekton.ide.graph.TektonGraphEditorProvider"/>
+        <editorTabTitleProvider implementation="com.laamella.tekton.ide.graph.TektonGraphTabTitleProvider"/>
         <structureViewBuilder key="YAML" order="first"
                               factoryClass="com.laamella.tekton.ide.structure.TektonStructureViewProvider"/>
         <codeInsight.lineMarkerProvider language="yaml"
@@ -85,7 +86,7 @@
 
     <actions>
         <action id="Tekton.ShowGraph" class="com.laamella.tekton.ide.graph.ShowTektonGraphAction"
-                text="Tekton Graph" description="Open the Tekton pipeline graph in an editor tab" icon="/icons/tekton.svg">
+                text="Tekton Graph" description="Open the graph of the Tekton pipeline under the caret, or pick one, in an editor tab" icon="/icons/tekton.svg">
             <add-to-group group-id="ViewMenu" anchor="last"/>
         </action>
     </actions>

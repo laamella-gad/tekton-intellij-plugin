@@ -10,17 +10,13 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.FileEditorManagerEvent
-import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.*
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.Alarm
@@ -33,14 +29,13 @@ import com.laamella.tekton.ide.TektonModel
 import com.laamella.tekton.ide.sources.TektonSources
 import com.laamella.tekton.ide.sources.TektonSourcesListener
 import com.laamella.tekton.loader.PsiLoader
-import com.laamella.tekton.loader.TektonResourceIndex
 import com.laamella.tekton.model.*
 import org.jetbrains.yaml.psi.YAMLFile
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.JPanel
 
-/** An entry in the pipeline selector. */
+/** A Pipeline or PipelineRun shown in a graph tab. */
 data class GraphTarget(val kind: String, val name: String, val fileUrl: String) {
     /** Tells same-named entries apart (the differing part of their paths); not part of equality. */
     var detail: String = ""
@@ -67,14 +62,12 @@ data class GraphTarget(val kind: String, val name: String, val fileUrl: String) 
     }
 }
 
-/** Content of the "Tekton Graph" editor tab (design §8.1). */
-class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(false, true), Disposable {
+/** Content of the graph editor tab of one Pipeline or PipelineRun (design §8.1). */
+class TektonGraphPanel(private val project: Project, val target: GraphTarget) : SimpleToolWindowPanel(false, true), Disposable {
     private val graph = GraphComponent(project)
-    private val combo = ComboBox<GraphTarget>()
     private val info = JBLabel(InfoText.HINT)
     private val crumb = JBLabel()
     private val alarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
-    private var updatingCombo = false
 
     /** Pipelines-in-Pipelines drill-down: parent graphs, innermost last. */
     private val stack = ArrayList<Pair<String, Pipeline>>()
@@ -87,19 +80,11 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
         graph.onDrillDown = { n -> drillDown(n) }
         graph.onOffsetsChanged = { o -> graphKey?.let { TektonViewSettings.getInstance(project).setOffsets(it, o) } }
 
-        combo.renderer = SimpleListCellRenderer.create("") { it?.toString() ?: "" }
-        combo.addActionListener {
-            if (!updatingCombo) {
-                stack.clear(); drilled = null; crumb.text = ""
-                rebuild(keepSelection = false)
-            }
-        }
-
         val group = DefaultActionGroup().apply {
             add(object : DumbAwareAction("Refresh", "Reload the pipeline graph, rescan directory sources and refetch remote refs", AllIcons.Actions.Refresh) {
                 override fun actionPerformed(e: AnActionEvent) {
                     TektonSources.getInstance(project).refresh()
-                    reloadTargets()
+                    rebuild(keepSelection = true)
                 }
             })
             add(object : DumbAwareAction("Back", "Back to the parent pipeline", AllIcons.Actions.Back) {
@@ -140,7 +125,6 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
 
         val top = JPanel(BorderLayout())
         val left = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0))
-        left.add(combo)
         left.add(crumb)
         top.add(left, BorderLayout.WEST)
         top.add(toolbar.component, BorderLayout.CENTER)
@@ -158,7 +142,7 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
         setContent(content)
 
         installListeners()
-        reloadTargets()
+        rebuild(keepSelection = false)
     }
 
     private fun toggle(text: String, description: String, get: (ViewOptions) -> Boolean, set: (ViewOptions, Boolean) -> ViewOptions) =
@@ -174,50 +158,16 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
 
     // ------------------------------------------------------------------ loading
 
-    /** Reloads the selector from the project index, then rebuilds the graph. */
-    fun reloadTargets(select: GraphTarget? = null) {
-        ReadAction.nonBlocking<List<GraphTarget>> {
-            GraphTarget.disambiguate(TektonResourceIndex.all(project, setOf("Pipeline", "PipelineRun")).map {
-                GraphTarget(it.resource.kind, it.resource.name, it.resource.source.file)
-            })
-        }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { targets ->
-            val wanted = select ?: combo.selectedItem as? GraphTarget
-            updatingCombo = true
-            combo.removeAllItems()
-            targets.forEach { combo.addItem(it) }
-            combo.selectedItem = targets.firstOrNull { it == wanted } ?: targets.firstOrNull()
-            updatingCombo = false
-            rebuild(keepSelection = wanted != null && wanted == combo.selectedItem)
-        }.submit(AppExecutorUtil.getAppExecutorService())
-    }
-
-    /** Selects [target] (adding it if the index has not caught up) and shows its graph. */
-    fun show(target: GraphTarget) {
-        updatingCombo = true
-        val items = (0 until combo.itemCount).map { combo.getItemAt(it) }
-        if (items.none { it == target }) {
-            combo.removeAllItems()
-            GraphTarget.disambiguate(items + target).forEach { combo.addItem(it) }
-        }
-        stack.clear(); drilled = null; crumb.text = ""
-        // select the labelled instance in the combo, not the caller's copy (equal, but without detail)
-        combo.selectedItem = (0 until combo.itemCount).map { combo.getItemAt(it) }.first { it == target }
-        updatingCombo = false
-        rebuild(keepSelection = false)
-    }
-
     /** Key of the shown graph for stored node positions: the selected resource plus the drill-down path. */
     private var graphKey: String? = null
 
-    private fun keyOf(target: GraphTarget?, inner: Pipeline?): String? =
-        target?.let { t -> "${t.fileUrl}#${t.kind}/${t.name}" + (if (inner == null) "" else (stack.map { it.first } + inner.name).joinToString(">", ">")) }
+    private fun keyOf(inner: Pipeline?): String =
+        "${target.fileUrl}#${target.kind}/${target.name}" + (if (inner == null) "" else (stack.map { it.first } + inner.name).joinToString(">", ">"))
 
     private fun rebuild(keepSelection: Boolean) {
-        val target = combo.selectedItem as? GraphTarget
         val inner = drilled
-        val key = keyOf(target, inner)
+        val key = keyOf(inner)
         ReadAction.nonBlocking<PipelineGraph?> {
-            if (target == null) return@nonBlocking null
             val file = VirtualFileManager.getInstance().findFileByUrl(target.fileUrl)?.let { PsiManager.getInstance(project).findFile(it) } as? YAMLFile
                 ?: return@nonBlocking null
             if (inner != null) return@nonBlocking TektonModel.graph(project, inner, file)
@@ -226,7 +176,7 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
             TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
         }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { g ->
             graphKey = key
-            graph.setGraph(g, keepSelection, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap())
+            graph.setGraph(g, keepSelection, TektonViewSettings.getInstance(project).offsets(key))
             if (!keepSelection) info.text = "<html>${InfoText.HINT}</html>"
         }.submit(AppExecutorUtil.getAppExecutorService())
     }
@@ -263,14 +213,11 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
             private fun changed(f: PsiFile?) {
                 if (f != null && f !is YAMLFile) return
                 alarm.cancelAllRequests()
-                alarm.addRequest({ ApplicationManager.getApplication().invokeLater({ reloadTargets() }, ModalityState.any()) }, 500)
+                alarm.addRequest({ ApplicationManager.getApplication().invokeLater({ rebuild(keepSelection = true) }, ModalityState.any()) }, 500)
             }
         }, this)
 
         project.messageBus.connect(this).subscribe(TektonSourcesListener.TOPIC, TektonSourcesListener { rebuild(keepSelection = true) })
-        project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
-            override fun selectionChanged(event: FileEditorManagerEvent) = followCaret()
-        })
         EditorFactory.getInstance().eventMulticaster.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
                 if (event.editor.project == project) followCaret()
@@ -278,9 +225,7 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
         }, this)
     }
 
-    private var lastFollowed: Pair<String, Int>? = null
-
-    /** Caret in a Pipeline/PipelineRun → show it; caret in a Task → select the nodes using it (design §8.1). */
+    /** Caret in a Task → select the nodes using it (design §8.1). */
     private fun followCaret() {
         val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return
         val vf = FileEditorManager.getInstance(project).selectedFiles.firstOrNull() ?: return
@@ -290,26 +235,11 @@ class TektonGraphPanel(private val project: Project) : SimpleToolWindowPanel(fal
             PsiLoader.load(f).firstOrNull { it.document.textRange.containsOffset(offset) }?.resource
         }.expireWith(this).finishOnUiThread(ModalityState.any()) { r ->
             if (r == null) return@finishOnUiThread
-            val key = r.source.file + "#" + r.name to r.source.startOffset
-            when (r) {
-                is Pipeline, is PipelineRun -> {
-                    if (lastFollowed == key) return@finishOnUiThread
-                    lastFollowed = key
-                    val t = GraphTarget(r.kind, r.name, r.source.file)
-                    if (combo.selectedItem != t || drilled != null) show(t)
-                }
-                is Task -> {
-                    val node = graph.graph?.taskNodes?.firstOrNull { (it.resolved as? Task)?.name == r.name }
-                    if (node != null && graph.selection?.node != node.id) graph.select(Selection.OfNode(node.id))
-                }
-                else -> {}
-            }
+            if (r !is Task) return@finishOnUiThread
+            val node = graph.graph?.taskNodes?.firstOrNull { (it.resolved as? Task)?.name == r.name }
+            if (node != null && graph.selection?.node != node.id) graph.select(Selection.OfNode(node.id))
         }.submit(AppExecutorUtil.getAppExecutorService())
     }
 
     override fun dispose() {}
-
-    companion object {
-        fun of(project: Project): TektonGraphPanel? = TektonGraphService.getInstance(project).panel()
-    }
 }

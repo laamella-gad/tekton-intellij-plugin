@@ -452,12 +452,16 @@ later without forking.
 
 ## 8. UI
 
-### 8.1 Graph editor tab "Tekton Graph"
+### 8.1 Graph editor tabs
 
 The graph opens in an editor tab, not a side tool window: pipelines are wide, and a tab gets the
 full editor width and can be split next to the YAML or dragged out into its own window. One tab
-per project, opened by the gutter icon on a Pipeline/PipelineRun `kind:` line or by
-*View | Tekton Graph*; it keeps following the caret of the other editors.
+per Pipeline or PipelineRun, so several graphs can be open side by side. The tab is named after the
+pipeline; same-named pipelines in different folders get the differing folders appended
+(`check · 0.2`), and the tooltip shows kind and file. A tab opens from the gutter icon on a
+Pipeline/PipelineRun `kind:` line, or from *View | Tekton Graph*, which opens the pipeline under the
+caret or else offers a searchable list of the project's pipelines. A tab always shows its own
+pipeline; it follows the caret only to select the nodes using the Task under it.
 
 Node-editor style: every task is a box with **input ports** (its params) on the left and **output
 ports** (its results) on the right. Data edges run from a result port to the param port that
@@ -465,7 +469,7 @@ consumes it, so the flow of values through the pipeline is visible.
 
 ```
 ┌ Tekton ─────────────────────────────────────────────────────────────────────────────────────────┐
-│ [build-and-deploy (Pipeline) ▾]  Source: (•) files ( ) kustomize: prod        ✖ 1 ⚠ 1 ? 1        │
+│ Source: (•) files ( ) kustomize: prod                                          ✖ 1 ⚠ 1 ? 1        │
 │ [⟳] [Fit] [−][+] [Collapse nodes]  Show: [✓ Pipeline params] [✓ Pipeline results]               │
 │                                          [☐ Workspaces] [☐ Literal values]                      │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
@@ -556,9 +560,8 @@ the node tooltip).
   finally band stretches to cover moved finally tasks. *Reset Layout* drops the offsets.
 - Toolbar counters: pipeline-level issues (unused params etc.) that belong to no task; click jumps
   to the first one.
-- Selector lists Pipelines, PipelineRuns and TriggerTemplates (shows the graph of the embedded
-  PipelineRun's pipeline). Follows the editor caret (caret in a Pipeline → shows it; in a Task →
-  selects nodes using it).
+- Graph tabs exist for Pipelines and PipelineRuns (TriggerTemplates, showing the graph of the
+  embedded PipelineRun's pipeline, are planned). The caret in a Task selects the nodes using it.
 - Source toggle: plain files vs a selected kustomize root (rendered).
 
 **Rendering:** colors from `JBColor` / the editor color scheme so light and dark themes work;
@@ -617,8 +620,8 @@ pipeline.yaml
 
 ### 8.4 EventListener view
 
-Answers "what does this event start?". Shown in the same tool window when the selected file
-contains an EventListener (pipeline selector lists EventListeners too). Same painted-graph
+Answers "what does this event start?". Opens in its own graph tab (§8.1) from the gutter icon of
+an EventListener. Same painted-graph
 component and layout code as §8.1, but at header level only (no param ports):
 
 ```
@@ -731,6 +734,7 @@ Rule severities: native inspection profile (no custom UI).
 | Same-name resources | Decided by version (`taskRef.version` vs `app.kubernetes.io/version` label or folder); unknown version = unresolved, never a guess; fixture folders and same-tree preference as heuristics (§6.2) |
 | Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |
 | Tekton semantics | Checked against Tekton/PaC sources: nested and indexed `$(...)` refs, `matrix.include`, refs in inline steps order tasks, pipeline params beat embedded defaults, `workspace:` defaults to the binding name, `properties` → object |
+| Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
 | CLI | Never; single Gradle module |
 | Distribution / license | JetBrains Marketplace, Apache-2.0 |
 

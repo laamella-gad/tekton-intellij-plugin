@@ -25,7 +25,7 @@ class ShowGraphLineMarkerProvider : LineMarkerProvider {
         val target = GraphTarget(kind, name, url)
         return LineMarkerInfo(
             element, element.textRange, AllIcons.Actions.ShowAsTree,
-            { "Show $kind '$name' in the Tekton graph tab" },
+            { "Show the graph of $kind '$name'" },
             { _, e ->
                 val project = e.project ?: return@LineMarkerInfo
                 TektonGraphService.getInstance(project).open(target)
