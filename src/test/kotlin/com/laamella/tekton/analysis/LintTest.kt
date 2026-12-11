@@ -560,6 +560,54 @@ class LintTest : BasePlatformTestCase() {
         assertEquals(3, fs.of("TKN-S023").size)
     }
 
+    fun testCustomTasks() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: wait
+                  taskRef:
+                    apiVersion: wait.testing.tekton.dev/v1beta1
+                    kind: Wait
+                  params:
+                    - name: duration
+                      value: 1s
+                - name: no-api
+                  taskRef:
+                    kind: Wait
+                - name: no-kind
+                  taskRef:
+                    apiVersion: example.dev/v1
+                    name: x
+                - name: bad-api
+                  taskRef:
+                    apiVersion: v1
+                    kind: Wait
+                - name: spec
+                  taskSpec:
+                    apiVersion: example.dev/v1
+                    kind: Example
+                    spec:
+                      field: value
+                - name: plain
+                  taskRef:
+                    name: build
+                    kind: Task
+        """)
+        assertEquals(listOf(
+            "Custom task wait.testing.tekton.dev/v1beta1 Wait: runs as a CustomRun; its params and results are not checked",
+            "Kind 'Wait' is not Task, so this is a custom task, which needs an apiVersion",
+            "A custom task taskRef needs a kind",
+            "apiVersion 'v1' must have the form group/version",
+            "Custom task example.dev/v1 Example: runs as a CustomRun; its params and results are not checked",
+        ), fs.of("TKN-S024"))
+        assertEquals(listOf("Task 'build' not found in the project or task sources"), fs.of("TKN-S001"))
+        assertEquals(LintCategory.STRUCTURE, Lint.categoryOf("TKN-S024"))
+    }
+
     fun testUnresolvedRefStates() {
         val f = myFixture.configureByText("u.yaml", """
             apiVersion: tekton.dev/v1

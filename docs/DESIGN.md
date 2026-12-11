@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
 
 ## 1. Goals and non-goals
 
@@ -420,7 +420,7 @@ suppressor.
 | TKN-S021 | StepActions (in *Params & workspaces*). A step with `ref:` also setting a field the StepAction defines (`image`, `command`, `args`, `script`, `workingDir`, `env`, `volumeMounts`, `results`); `params` on a step without `ref`; a required StepAction param not passed, or a param it does not declare (Tekton fails the run on both); a StepAction without `image`, with `script` and `command`, or using `$(params.x)` in its `script`. Param type mismatches are S004, undeclared `$(params.x)` in a StepAction S005, unresolved refs S001 | error |
 | TKN-S022 | Pipelines-in-Pipelines: cycle across pipelines (A → B → A, through `pipelineRef`s and embedded `pipelineSpec`s), reported on the `pipelineRef`. A child Pipeline's params and workspaces get S002/S003/S004/S006 like a Task's; an embedded `pipelineSpec` is checked as a Pipeline that receives the parent's params and workspaces | error |
 | TKN-S023 | Pipelines-in-Pipelines used (`pipelineRef`/`pipelineSpec` need `enable-api-fields: alpha`) | weak warning |
-| TKN-S024 | Custom task (`taskRef` with non-Tekton `apiVersion`/`kind`): shown opaque, params not checked; missing `apiVersion` or `kind` | error / info |
+| TKN-S024 | Custom task (`taskRef`/`taskSpec` with an `apiVersion`, or a kind other than Task, as Tekton classifies them): info that it runs as a CustomRun and its params and results are not checked; error for a missing `kind` or `apiVersion`, or an `apiVersion` not of the form group/version. Shown opaque (dashed) in the graph | error / info |
 | TKN-S025 | TriggerTemplate: `$(tt.params.x)` for undeclared param; unused template param | error / weak warning |
 | TKN-S026 | TriggerTemplate `resourcetemplates`: embedded PipelineRun/TaskRun linted with all rules above | — |
 | TKN-S027 | Trigger/EventListener: binding provides param the template doesn't declare; required template param not bound; unresolved binding/template ref | warning / error |

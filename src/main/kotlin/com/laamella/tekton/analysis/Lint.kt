@@ -368,6 +368,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", ref.source)
             val target = target(pt)
             if (anyRef != null && target == null) unresolved(anyRef, pt.target is TaskTarget.PipelineByRef)
+            (pt.target as? TaskTarget.Custom)?.let(::custom)
             runAfter(pt, isFinally)
             whens(pt)
             matrix(pt)
@@ -415,6 +416,20 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             // An embedded pipelineSpec is checked like a Pipeline, receiving the parent's params and workspaces.
             (pt.target as? TaskTarget.InlinePipeline)?.spec?.let { spec ->
                 PipelineChecker(spec, params + pt.params.map { it.name }, ws + pt.workspaces.map { it.name }).check()
+            }
+        }
+
+        /** TKN-S024 (PipelineTask.validateCustomTask). */
+        fun custom(c: TaskTarget.Custom) {
+            val where = if (c.inline) "taskSpec" else "taskRef"
+            when {
+                c.kind.isEmpty() -> add("TKN-S024", Severity.ERROR, "A custom task $where needs a kind", c.source)
+                c.apiVersion.isEmpty() -> add("TKN-S024", Severity.ERROR,
+                    "Kind '${c.kind}' is not Task, so this is a custom task, which needs an apiVersion", c.source)
+                !API_VERSION.matches(c.apiVersion) -> add("TKN-S024", Severity.ERROR,
+                    "apiVersion '${c.apiVersion}' must have the form group/version", c.source)
+                else -> add("TKN-S024", Severity.INFO,
+                    "Custom task ${c.apiVersion} ${c.kind}: runs as a CustomRun; its params and results are not checked", c.source)
             }
         }
 
@@ -603,6 +618,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
 
     companion object {
         /** Step fields a StepAction defines, so a step with `ref` may not set them (container_validation.go). */
+        val API_VERSION = Regex("[^/]+/[^/]+")
+
         val STEP_REF_FORBIDDEN = listOf("image", "command", "args", "script", "workingDir", "env", "volumeMounts", "results")
     }
 }

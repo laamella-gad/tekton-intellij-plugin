@@ -127,7 +127,8 @@ sealed interface TaskTarget {
     data class InlineTask(val spec: Task, val origin: String? = null) : TaskTarget
     data class PipelineByRef(val ref: Ref) : TaskTarget
     data class InlinePipeline(val spec: Pipeline) : TaskTarget
-    data class Custom(val apiVersion: String, val kind: String, val name: String?) : TaskTarget
+    /** A custom task (CustomRun): `taskRef`/`taskSpec` with an `apiVersion` or a kind other than Task. Either may be empty when missing. */
+    data class Custom(val apiVersion: String, val kind: String, val name: String?, val source: SourceRef = SourceRef.NONE, val inline: Boolean = false) : TaskTarget
     data object Missing : TaskTarget
 
     fun display(): String = when (this) {
@@ -135,7 +136,7 @@ sealed interface TaskTarget {
         is InlineTask -> origin ?: "(inline task)"
         is PipelineByRef -> "pipeline: " + ref.display()
         is InlinePipeline -> "(inline pipeline)"
-        is Custom -> "custom: $kind" + (name?.let { " $it" } ?: "")
+        is Custom -> "custom: ${kind.ifEmpty { "?" }}" + (name?.let { " $it" } ?: "")
         Missing -> "(no taskRef)"
     }
 }

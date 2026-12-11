@@ -40,6 +40,8 @@ object PsiLoader {
     fun nameOf(doc: YAMLDocument): String? =
         ((doc.topLevelValue as? YAMLMapping)?.map("metadata"))?.let { it.str("name") ?: it.str("generateName") }
 
+    private val TASK_KINDS = setOf("", "Task", "ClusterTask")
+
     private class Converter(val file: String) {
         fun src(e: PsiElement?): SourceRef =
             e?.textRange?.let { SourceRef(file, it.startOffset, it.endOffset) } ?: SourceRef.NONE
@@ -162,21 +164,24 @@ object PsiLoader {
             val pipelineRef = m.map("pipelineRef")
             val target = when {
                 taskRef != null -> {
-                    val refApi = taskRef.str("apiVersion")
-                    val refKind = taskRef.str("kind")
-                    // Tekton: a ref with both apiVersion and kind is a custom task (CustomRun),
-                    // even `tekton.dev/v1` + `Task` (TaskRef.IsCustomTask).
-                    if (!refApi.isNullOrEmpty() && !refKind.isNullOrEmpty()) {
-                        TaskTarget.Custom(refApi, refKind ?: "?", taskRef.str("name"))
+                    val refApi = taskRef.str("apiVersion").orEmpty()
+                    val refKind = taskRef.str("kind").orEmpty()
+                    // Tekton (PipelineTask.validate): a ref with an apiVersion, or with a kind other
+                    // than Task, is a custom task (CustomRun), even `tekton.dev/v1` + `Task`.
+                    // ClusterTask is the deprecated v1beta1 kind (TKN-S019).
+                    if (refApi.isNotEmpty() || refKind !in TASK_KINDS) {
+                        TaskTarget.Custom(refApi, refKind, taskRef.str("name"), src(taskRef))
                     } else {
                         TaskTarget.TaskByRef(ref(taskRef))
                     }
                 }
                 m.map("taskSpec") != null -> {
                     val ts = m.map("taskSpec")!!
-                    val customApi = ts.str("apiVersion")
-                    val customKind = ts.str("kind")
-                    if (!customApi.isNullOrEmpty() && !customKind.isNullOrEmpty()) TaskTarget.Custom(customApi, customKind, null)
+                    val customApi = ts.str("apiVersion").orEmpty()
+                    val customKind = ts.str("kind").orEmpty()
+                    // With steps it is a Task whatever it says (Tekton rejects the apiVersion/kind then).
+                    if ((customApi.isNotEmpty() || customKind !in TASK_KINDS) && ts.getKeyValueByKey("steps") == null)
+                        TaskTarget.Custom(customApi, customKind, null, src(ts), inline = true)
                     else TaskTarget.InlineTask(task(api, "Task", m.str("name") ?: "", ts, src(ts), src(ts)))
                 }
                 pipelineRef != null -> TaskTarget.PipelineByRef(ref(pipelineRef))
