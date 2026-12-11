@@ -1,17 +1,23 @@
 ---
 name: intellij-plugin
-description: Use when writing or reviewing IDE-side code in this plugin (src/main/kotlin/com/laamella/tekton/ide/**, plugin.xml, resources): Swing/graph painting, colors, fonts, actions, tool window, inspections, threading, disposables, extension registration, strings. Not needed for the PSI-free model/analysis packages.
+description: Use when writing or reviewing IDE-side code in this plugin (src/main/kotlin/com/laamella/tekton/ide/**, plugin.xml, resources): Swing/graph painting, colors, fonts, actions, graph editor tab, dialogs and settings pages, inspections, quick fixes, background fetching, threading, disposables, extension registration, strings. Not needed for the PSI-free model/analysis packages.
 ---
 
 # IntelliJ plugin rules for this project
 
-Target: IntelliJ Platform 2025.1, IntelliJ Platform Gradle Plugin 2.x, Kotlin, JVM 21. The plugin is read-only: no quick fixes, completion, or edits to YAML.
+Target: IntelliJ Platform 2025.1, IntelliJ Platform Gradle Plugin 2.x, Kotlin, JVM 21. The plugin never edits YAML: no completion, no suppress actions, no quick fixes that touch the file. The only quick fixes are settings-only ones (Add task source, Ignore ref): `startInWriteAction() = false`, an empty preview, and the dialog opened via `invokeLater`.
 
 Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plugin-dev-skills, keeping only rules that apply here.
 
 ## Hard rules
 
-- **UI technology:** plain Swing with platform components. The graph is custom-painted (`GraphComponent`). No Kotlin UI DSL, Compose/Jewel, or JCEF.
+- **UI technology:**
+  - The graph is plain Swing, custom-painted (`GraphComponent`), shown in an editor tab (`TektonGraphEditorProvider`), not a tool window.
+  - Dialogs and settings pages use Kotlin UI DSL v2 (`panel { row { cell(...) } }`).
+  - No Compose/Jewel or JCEF.
+- **UI DSL pitfalls:**
+  - Radio buttons must sit inside `buttonsGroup { }`, even when passed in with `cell(radio)`; a Swing `ButtonGroup` is not enough. The DSL throws "Button group must be defined before using radio button" when the dialog opens.
+  - The DSL checks such things only at build time, so every dialog and settings page needs a test that builds it (see Tests).
 - **APIs:** no `@ApiStatus.Internal` APIs. Experimental APIs are allowed, but tell the user when you add one.
 - **Threading:**
   - Swing creation, mutation, and reads happen on the EDT; annotate such methods with `@RequiresEdt` when not obvious.
@@ -21,6 +27,11 @@ Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plug
 - **Lifetimes:**
   - Every listener and message-bus connection gets a parent `Disposable`: `messageBus.connect(disposable)`, `Disposer.register(parent, child)`.
   - Never use `Project` or `Application` as the parent of short-lived UI.
+- **Network:**
+  - Contact only hosts the user registered as a task source. Never fetch a URL just because a YAML file names it.
+  - Fetch in `Task.Backgroundable`. A user-started check (the Test button) uses `runProcessWithProgressSynchronously`.
+  - Offline mode disables all fetching.
+  - HTTP goes through the `Http` interface, so tests swap in a fake. Live tests are opt-in (`TEKTON_LIVE=1`).
 - **Extensions:**
   - Implementations are classes, never Kotlin `object`s.
   - They are stateless, and registered in `plugin.xml` under `defaultExtensionNs="com.intellij"`.
@@ -62,15 +73,13 @@ Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plug
 
 ## Files that must change together
 
-- **New `LocalInspectionTool`:**
-  - a `localInspection` entry in `plugin.xml` (`shortName` = class name minus `Inspection`);
-  - `inspectionDescriptions/<ShortName>.html`;
-  - its `LintCategory` in `analysis/Lint.kt`;
-  - the `Lint.categoryOf` mapping.
-- **New or renamed lint rule:**
+- **Structural rule (TKN-S) inspections** are one per `LintCategory`. A new or renamed S rule changes:
   - `Lint.categoryOf`;
   - the rule table in `docs/DESIGN.md`;
   - `LintTest`.
+  - A new category adds a `LintCategory`, a `TektonInspection(category)` subclass, a `localInspection` entry (`shortName` = class name minus `Inspection`) and `inspectionDescriptions/<ShortName>.html`.
+- **Best-practice rule (TKN-B)** gets its own inspection: a `TektonRuleInspection("TKN-Bxxx")` subclass, a `localInspection` entry under `groupPath="Tekton" groupName="Best practices"` with the default `level` and `enabledByDefault`, `inspectionDescriptions/<ShortName>.html`, the §7.2 table in `docs/DESIGN.md`, and `BestPracticesTest`, including the inspection count in `testOneInspectionPerRule`. These inspections highlight at the profile's level, so set the finding's `Severity` to the same default.
+- **Rules that flag a team's deliberate choice** (root containers, parallel writers, params in internal scripts) default to a weak warning. Yellow is for things that are almost always wrong.
 - **New extension or service:** registration in `plugin.xml`, plus the description bullets in `plugin.xml` when the change is user-visible.
 - **Design decisions:** the decisions log in `docs/DESIGN.md`.
 
@@ -78,6 +87,8 @@ Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plug
 
 - Tests use `BasePlatformTestCase` with inline YAML through `myFixture.configureByText`. Inspection tests use `myFixture.enableInspections(...)` plus `doHighlighting()`.
 - Do not add production methods or `internal` accessors only for tests. Assert observable behaviour.
+- Every `DialogWrapper` and settings page has a test that constructs it, in each mode it has (e.g. with and without the scope choice), then disposes it with `Disposer.dispose(dialog.disposable)`. This works headless and catches UI DSL build errors before a user sees them.
+- When testing a fix for a reported bug, first make the test fail against the old code, e.g. with `git stash -- src/main`.
 - Do not mock threading. Use no sleeps; wait deterministically.
 - To run the real-repo stress test: `TEKTON_STRESS_DIR=<dir> ./gradlew test --tests '*StressTest*'`. Output goes to `build/stress/`.
 
