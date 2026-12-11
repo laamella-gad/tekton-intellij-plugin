@@ -52,6 +52,26 @@ class StressTest : BasePlatformTestCase() {
             } catch (t: Throwable) { failures += "$rel lint: $t\n    " + t.stackTrace.filter { "laamella" in it.className }.take(4).joinToString("\n    ") }
             val resources = try { PsiLoader.load(f).map { it.resource } } catch (t: Throwable) { failures += "$rel load: $t"; continue }
             for (r in resources) {
+                if (r is com.laamella.tekton.model.EventListener) {
+                    try {
+                        val g = TektonModel.triggerGraph(project, r, f)
+                        graphs++
+                        val c = GraphComponent(project)
+                        c.setGraph(g, false)
+                        for (o in listOf(ViewOptions(), ViewOptions(collapse = true))) {
+                            c.setOptions(o)
+                            val d = c.preferredSize
+                            c.setSize(d)
+                            val img = BufferedImage(d.width, d.height, BufferedImage.TYPE_INT_ARGB)
+                            img.createGraphics().also { c.paint(it); it.dispose() }
+                            if (o == ViewOptions()) ImageIO.write(img, "png", File(out, "${rel.replace('/', '_')}-${r.name}.png"))
+                        }
+                        val ns = g.nodes.filterIsInstance<com.laamella.tekton.analysis.ElementNode>()
+                        report.append("$rel EventListener/${r.name}: nodes=${ns.size} edges=${g.edges.size} " +
+                            "unresolved=${ns.count { it.unresolved }} issues=${ns.sumOf { it.issues.size }}\n")
+                    } catch (t: Throwable) { failures += "$rel ${r.kind}/${r.name}: $t\n    " + t.stackTrace.filter { "laamella" in it.className }.take(4).joinToString("\n    ") }
+                    continue
+                }
                 if (r !is Pipeline && r !is PipelineRun) continue
                 try {
                     val p = TektonModel.pipelineOf(project, r, f) ?: run { report.append("$rel ${r.kind}/${r.name}: no pipeline (ref not found)\n"); null } ?: continue
