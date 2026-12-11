@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 implemented: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027, B012; EventListener view (`analysis/TriggerGraph.kt`). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 implemented with M6.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020, S028 and S029 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 implemented: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027, B012; EventListener view (`analysis/TriggerGraph.kt`). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 implemented with M6.
 
 ## 1. Goals and non-goals
 
@@ -407,18 +407,18 @@ suppressor.
 | TKN-S001 | `taskRef`/`pipelineRef`/StepAction ref unresolved (§6.3) | warn/error |
 | TKN-S002 | Required task param (no default) not passed by PipelineTask | error |
 | TKN-S003 | PipelineTask passes param the Task doesn't declare | warning |
-| TKN-S004 | Param type mismatch (string ↔ array ↔ object); object keys missing after Tekton completes the passed value with the default's keys (error); object default lacking keys, admitted but a run passing nothing fails (warning); key outside the object param's `properties` (Tekton ignores it, warning) | error / warning |
+| TKN-S004 | Param type mismatch (string ↔ array ↔ object); object keys missing after Tekton completes the passed value with the default's keys (error); object default lacking keys, admitted but a run passing nothing fails (warning); key outside the object param's `properties` (Tekton ignores it, warning). Declarations as Tekton's webhook checks them (errors): a `type` other than string/array/object, a default of another type than the declared one, a Task or StepAction object param without `properties`. In Task steps (also embedded Tasks, with the pipeline's or run's params in scope): an array param in `name`, `image`, `workingDir`, `script`, an env value or a volume mount, or not standing alone in a `command`/`args` item; a whole object param in a step field; an object key not in `properties` | error / warning |
 | TKN-S005 | `$(params.x)` references undeclared param: error where Tekton's webhook checks (Task steps; pipeline task `params`, `matrix`, `when`; pipeline results), warning elsewhere (Tekton leaves it unreplaced) | error / warning |
 | TKN-S006 | Task workspace (non-optional) not bound; binding to unknown pipeline workspace; binding a workspace the referenced Task does not declare (the TaskRun fails; a warning for a child Pipeline) | error |
-| TKN-S007 | `$(tasks.t.results.r)`: unknown task, unknown result, a `finally` task referenced from `tasks` or from another `finally` task, or a task that runs a Pipeline (Pipelines-in-Pipelines results are rejected); `$(tasks.f.status)` of a `finally` task | error |
+| TKN-S007 | `$(tasks.t.results.r)`: unknown task, unknown result, a `finally` task referenced from `tasks` or from another `finally` task, or a task that runs a Pipeline (Pipelines-in-Pipelines results are rejected); `$(tasks.f.status)` of a `finally` task. In a step `script`: `$(results.r.path)` for a result the Task does not declare; `$(step.results.r.path)` for a result the step does not declare, when it declares any | error |
 | TKN-S008 | `runAfter` names an unknown task or a `finally` task, or appears on a `finally` task at all | error |
 | TKN-S009 | Cycle in `runAfter` ∪ result-ref edges | error |
-| TKN-S010 | Duplicate PipelineTask names / param names / workspace names (error); duplicate results and TriggerTemplate params (warning: Tekton accepts them) | error / warning |
-| TKN-S011 | Names not DNS-1123 compliant; resource names over 63 characters (Tekton's limit) | error |
-| TKN-S012 | Both or neither of `taskRef`/`taskSpec` | error |
+| TKN-S010 | Duplicate PipelineTask names / param names / workspace names / step names; duplicate params and workspace bindings in a pipeline task, PipelineRun or TaskRun (error); duplicate results and TriggerTemplate params (warning: Tekton accepts them) | error / warning |
+| TKN-S011 | Names not DNS-1123 compliant, step names included; resource names over 63 characters (Tekton's limit) (error). Param, object key and result names outside Tekton's format (warning, though Tekton rejects them) | error / warning |
+| TKN-S012 | Both or neither of `taskRef`/`taskSpec` (pipeline task, TaskRun); of `pipelineRef`/`pipelineSpec` (PipelineRun) | error |
 | TKN-S013 | Pipeline result value references nonexistent task result | error |
 | TKN-S014 | Unused Pipeline param / workspace / Task result; key passed to an object param without `properties` that is never referenced | weak warning |
-| TKN-S015 | PipelineRun: missing required pipeline params / workspaces, unknown pipeline | error |
+| TKN-S015 | PipelineRun: missing required pipeline params / workspaces, unknown pipeline. TaskRun with `taskRef`: binding a workspace the Task does not declare | error |
 | TKN-S016 | `when` malformed: an `operator` other than `in`/`notin`, empty `values`, `cel` with `input`/`operator`/`values` (an empty `input` is allowed); `cel` alone gets a warning (needs the `enable-cel-in-whenexpression` feature flag, off by default); refs to unknown results | error / warning |
 | TKN-S017 | Matrix param (`params` or `include`) also in `params`, or matrix on non-array param | error |
 | TKN-S018 | `timeouts` as Tekton validates them: not a Go duration, negative; `tasks`/`finally` over the pipeline timeout (1h when unset) or `"0"` while the pipeline timeout is finite; `tasks + finally` over the pipeline timeout, also when it is `"0"` | error |
@@ -432,6 +432,7 @@ suppressor.
 | TKN-S026 | TriggerTemplate `resourcetemplates`: embedded PipelineRuns and TaskRuns get all rules above (no own findings). A name or `pipelineRef`/`taskRef` containing `$(...)` is filled in when the trigger fires, so S001/S011 skip it | — |
 | TKN-S027 | Trigger and EventListener triggers: binding/template/`triggerRef` not in the project (error; a ClusterTriggerBinding is a warning, it may live in the cluster only); binding with both ref and name, bad binding kind, inline binding without value, template with both or neither of ref/spec; a param bound twice (Tekton fails the trigger); a binding provides a param the template doesn't declare (warning); a template param without default that no binding provides (warning: Triggers only logs it and leaves the reference unreplaced; skipped when a binding is unresolved) | error / warning |
 | TKN-S028 | Malformed variable reference, Tekton won't substitute it: `$params.x`, `${params.x}`, `{params.x}`, `{{params.x}}`, `$( params.x )`, unclosed `$(params.x`, misspelled root (`$(param.x)`, "did you mean `params`?"). In pipeline task `params`, `when` and `matrix` any `$(...)` not starting with `params`, `tasks`, `finally`, `context`, `workspaces`, `results` or `tt.params` is an error, as Tekton's webhook rejects it (`$(HOME)`, `$(uid)`). Bare `$x` / `${x}` for a declared param outside `script:`, and `$((params.x))`, get a weak warning (§4.1) | error / warning / weak warning |
+| TKN-S029 | Spec structure Tekton's webhook rejects: a Task without steps; a step without an image (unless the `stepTemplate` has one) or with both `script` and `command`; the same for sidecars; a Pipeline with `finally` but no `tasks`; an empty Pipeline spec | error |
 
 ### 7.2 Best practices
 
@@ -749,6 +750,7 @@ Rule severities: native inspection profile (no custom UI).
 | Topic | Decision |
 |---|---|
 | Graph placement | Editor tab, not a side tool window: too narrow for wide pipelines |
+| Webhook parity | Structural rules follow Tekton's validation code (`pkg/apis/pipeline/v1/*_validation.go`), checked against the source, not guessed. Exception: param and result name format is a warning, though Tekton rejects it |
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
 | Form factor | IntelliJ plugin, Kotlin, 2025.1+ |

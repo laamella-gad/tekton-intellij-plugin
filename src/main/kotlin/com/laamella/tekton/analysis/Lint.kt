@@ -239,6 +239,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     fun stepAction(sa: StepAction) {
         dups(sa.params.map { it.name to it.nameSource }, "param")
         sa.params.forEach(::objectDefault)
+        paramDecls(sa.params, needProperties = true, nameFormat = true)
         dups(sa.results.map { it.name to it.nameSource }, "result", Severity.WARNING)
         if ("image" !in sa.keys) add("TKN-S021", Severity.ERROR, "A StepAction needs an image", sa.nameSource)
         if ("script" in sa.keys) sa.keys["command"]?.let { add("TKN-S021", Severity.ERROR, "A StepAction cannot have both script and command", it) }
@@ -293,11 +294,21 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
      * its pipeline without declaring them (propagation).
      */
     /** [passed]: params whose object default a TaskRun completes with the value it passes. */
-    fun taskBody(t: Task, extraParams: Set<String>, extraWs: Set<String>, standalone: Boolean, passed: Set<String> = emptySet()) {
+    /** [extraSpecs]: typed params an embedded spec receives from its pipeline or run, for S004 on their use in steps. */
+    fun taskBody(t: Task, extraParams: Set<String>, extraWs: Set<String>, standalone: Boolean, passed: Set<String> = emptySet(),
+                 extraSpecs: List<ParamSpec> = emptyList()) {
         dups(t.params.map { it.name to it.nameSource }, "param")
         t.params.filter { it.name !in passed }.forEach(::objectDefault)
+        paramDecls(t.params, needProperties = true, nameFormat = true)
         dups(t.workspaces.map { it.name to it.nameSource }, "workspace")
         dups(t.results.map { it.name to it.nameSource }, "result", Severity.WARNING)
+        // TaskResult.Validate (result_validation.go:30).
+        t.results.filter { it.name.isNotEmpty() && !RESULT_NAME.matches(it.name) }.forEach {
+            add("TKN-S011", Severity.WARNING, "Result name '${it.name}' is invalid: Tekton allows letters, digits, '-', '_' and '.', " +
+                "starting and ending with a letter or digit", it.nameSource)
+        }
+        containers(t)
+        stepVariables(t, extraSpecs)
         val params = t.params.map { it.name }.toSet() + extraParams
         val ws = t.workspaces.map { it.name }.toSet() + extraWs
         // Pipelines-as-Code inlines standalone Tasks, so they receive pipeline params and workspaces.
@@ -363,6 +374,116 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         }
     }
 
+    /**
+     * S004 and S011 on param declarations, as ParamSpec.ValidateType, ValidateObjectParamsHaveProperties
+     * and ValidateNameFormat (task_validation.go:294-341, 113-121, 473-519). [needProperties] and
+     * [nameFormat] hold for Tasks and StepActions, not for Pipelines.
+     */
+    fun paramDecls(params: List<ParamSpec>, needProperties: Boolean, nameFormat: Boolean) {
+        for (p in params) {
+            if (p.implicit) continue
+            val raw = p.typeText
+            if (raw != null && raw !in PARAM_TYPES) {
+                add("TKN-S004", Severity.ERROR, "Param '${p.name}' has type '$raw'; Tekton allows string, array or object", p.typeSource ?: p.nameSource)
+                continue
+            }
+            val d = p.default
+            if (d != null && typeOf(d) != p.type)
+                add("TKN-S004", Severity.ERROR, "Param '${p.name}' is ${p.type.name.lowercase()} but its default is ${typeOf(d).name.lowercase()}", d.source)
+            if (needProperties && p.type == ParamType.OBJECT && p.properties == null)
+                add("TKN-S004", Severity.ERROR, "Object param '${p.name}' needs properties", p.nameSource)
+            if (!nameFormat || p.name.isEmpty()) continue
+            if (p.type == ParamType.OBJECT) {
+                if (!OBJECT_NAME.matches(p.name))
+                    add("TKN-S011", Severity.WARNING, "Object param name '${p.name}' is invalid: Tekton allows letters, digits, '-' and '_', " +
+                        "starting with a letter or '_'", p.nameSource)
+                p.properties?.filter { !OBJECT_NAME.matches(it) }?.forEach {
+                    add("TKN-S011", Severity.WARNING, "Key name '$it' of param '${p.name}' is invalid: Tekton allows letters, digits, '-' and '_', " +
+                        "starting with a letter or '_'", p.nameSource)
+                }
+            } else if (!PARAM_NAME.matches(p.name))
+                add("TKN-S011", Severity.WARNING, "Param name '${p.name}' is invalid: Tekton allows letters, digits, '-', '_' and '.', " +
+                    "starting with a letter or '_'", p.nameSource)
+        }
+    }
+
+    fun typeOf(v: Value): ParamType = when (v) {
+        is Value.Str -> ParamType.STRING
+        is Value.Arr -> ParamType.ARRAY
+        is Value.Obj -> ParamType.OBJECT
+    }
+
+    /** TKN-S029 etc.: what Tekton's webhook checks on steps and sidecars (task_validation.go:73, 217-228; container_validation.go). */
+    fun containers(t: Task) {
+        if (t.steps.isEmpty()) add("TKN-S029", Severity.ERROR, "A Task needs steps", t.nameSource)
+        dups(t.steps.mapNotNull { s -> s.name?.let { it to (s.keys["name"] ?: s.source) } }, "step")
+        // Steps are merged with the stepTemplate before validation, so its image counts.
+        val templateImage = t.texts.any { it.path == "stepTemplate.image" && it.text.isNotEmpty() }
+        for (s in t.steps) {
+            val name = s.name
+            if (!name.isNullOrEmpty() && "$(" !in name && !Lint.isDnsLabel(name))
+                add("TKN-S011", Severity.ERROR, "Step name '$name' must be a DNS label (lowercase letters, digits and '-', max 63)", s.keys["name"] ?: s.source)
+            if (s.ref != null) continue
+            if (s.image.isNullOrEmpty() && !templateImage)
+                add("TKN-S029", Severity.ERROR, "A step needs an image (or a stepTemplate with one)", s.keys["name"] ?: s.source)
+            if ("script" in s.keys) s.keys["command"]?.let { add("TKN-S029", Severity.ERROR, "A step cannot have both script and command", it) }
+        }
+        for (sc in t.sidecars) {
+            if (sc.image.isNullOrEmpty()) add("TKN-S029", Severity.ERROR, "A sidecar needs an image", sc.keys["name"] ?: sc.source)
+            if ("script" in sc.keys) sc.keys["command"]?.let { add("TKN-S029", Severity.ERROR, "A sidecar cannot have both script and command", it) }
+        }
+    }
+
+    /**
+     * S004 on how steps use array and object params (validateArrayUsage, validateObjectUsage,
+     * task_validation.go:403-470); S007 on `$(results.x.path)` / `$(step.results.x.path)` in a
+     * script (validateTaskResultsVariables, ValidateStepResultsVariables).
+     */
+    fun stepVariables(t: Task, extraSpecs: List<ParamSpec>) {
+        val specs = (extraSpecs + t.params).associateBy { it.name }
+        val results = t.results.map { it.name }.toSet()
+        for (text in t.texts) {
+            val m = STEP_FIELD.matchEntire(text.path) ?: continue
+            val field = m.groupValues[2]
+            val list = STEP_LIST_FIELD.matches(field)
+            if (!list && !STEP_STRING_FIELD.matches(field)) continue
+            for (r in VarRefs.find(text.text)) {
+                if (r !is VarRef.Param) continue
+                val decl = specs[r.name] ?: continue
+                val indexed = !r.star && r.key == null && r.text.endsWith("])")
+                when (decl.type) {
+                    ParamType.ARRAY -> when {
+                        r.key != null || indexed -> {}
+                        !list -> add("TKN-S004", Severity.ERROR, "Array param '${r.name}' cannot be used in $field; " +
+                            "use one item, \$(params.${r.name}[0])", text.source, r.text)
+                        text.text != r.text -> add("TKN-S004", Severity.ERROR, "Array param '${r.name}' must stand alone " +
+                            "in its ${field.substringBefore('.')} item to expand", text.source, r.text)
+                    }
+                    ParamType.OBJECT -> when {
+                        r.key == null -> add("TKN-S004", Severity.ERROR, "Object param '${r.name}' cannot be used whole here; " +
+                            "use a key, \$(params.${r.name}.key)", text.source, r.text)
+                        decl.properties != null && r.key !in decl.properties ->
+                            add("TKN-S004", Severity.ERROR, "Object param '${r.name}' has no key '${r.key}' in its properties", text.source, r.text)
+                    }
+                    ParamType.STRING -> {}
+                }
+            }
+            if (field != "script") continue
+            for (rm in RESULT_REF.findAll(text.text)) {
+                val name = rm.groupValues[1].ifEmpty { rm.groupValues[2] }.substringBefore('.')
+                if (name !in results) add("TKN-S007", Severity.ERROR, "The Task declares no result '$name'", text.source, rm.value)
+            }
+            // Only checked when the step declares results.
+            val step = "steps.${m.groupValues[1]}."
+            val stepResults = t.texts.filter { it.path.startsWith(step) && STEP_RESULT_NAME.matches(it.path) }.map { it.text }.toSet()
+            if (stepResults.isEmpty()) continue
+            for (rm in STEP_RESULT_REF.findAll(text.text)) {
+                val name = rm.groupValues[1].ifEmpty { rm.groupValues[2] }.substringBefore('.')
+                if (name !in stepResults) add("TKN-S007", Severity.ERROR, "The step declares no result '$name'", text.source, rm.value)
+            }
+        }
+    }
+
     /** Keys of [decl]'s `properties` missing from [v], quoted and joined; null when none or not applicable. */
     fun missingKeys(decl: ParamSpec, v: Value): String? {
         if (decl.type != ParamType.OBJECT || v !is Value.Obj) return null
@@ -394,6 +515,13 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     // ---- PipelineRun ----
 
     fun run(r: PipelineRun) {
+        // pipelinerun_validation.go:77-83.
+        if ((r.pipelineRef == null) == (r.pipelineSpec == null))
+            add("TKN-S012", Severity.ERROR, if (r.pipelineRef == null) "A PipelineRun needs pipelineRef or pipelineSpec"
+                else "A PipelineRun takes pipelineRef or pipelineSpec, not both", r.nameSource)
+        // param_types.go validateNoDuplicateNames, pipelinerun_validation.go:129-138.
+        dups(r.params.map { it.name to it.nameSource }, "param")
+        dups(r.workspaces.map { it.name to it.nameSource }, "workspace")
         val p = ctx.pipelineOf(r)
         val ref = r.pipelineRef as? Ref.Local
         // A name built from trigger params ($(tt.params.x)) is only known when the trigger fires.
@@ -424,13 +552,24 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         // A TaskRun runs a ClusterTask or else a Task, whatever the kind's spelling (`kind: task`).
         val ref = (r.taskRef as? Ref.Local)?.let { if (it.kind == "ClusterTask") it else it.copy(kind = "Task") } ?: r.taskRef
         if ((ref as? Ref.Local)?.kind == "ClusterTask") add("TKN-S019", Severity.ERROR, CLUSTER_TASK_REMOVED, ref.source)
+        // taskrun_validation.go:76-82, 314-331.
+        if ((r.taskRef == null) == (r.taskSpec == null))
+            add("TKN-S012", Severity.ERROR, if (r.taskRef == null) "A TaskRun needs taskRef or taskSpec"
+                else "A TaskRun takes taskRef or taskSpec, not both", r.nameSource)
+        dups(r.params.map { it.name to it.nameSource }, "param")
+        dups(r.workspaces.map { it.name to it.nameSource }, "workspace")
         val t = r.taskSpec ?: ref?.let { ctx.resolver.resolve(it, false) as? Task }
         if (t == null) {
             if (ref != null && !(ref is Ref.Local && "$(" in ref.name)) unresolved(ref, false)
             return
         }
         val passed = r.params.map { it.name }.toSet()
-        if (r.taskSpec != null) taskBody(t, passed, r.workspaces.map { it.name }.toSet(), standalone = false, passed = passed)
+        val typed = r.params.map { ParamSpec(it.name, typeOf(it.value), it.value, null, it.source, it.nameSource, implicit = true) }
+        if (r.taskSpec != null) taskBody(t, passed, r.workspaces.map { it.name }.toSet(), standalone = false, passed = passed, extraSpecs = typed)
+        // A referenced Task fails its run on a binding it does not declare (workspace/validate.go:59).
+        else r.workspaces.filter { b -> t.workspaces.none { it.name == b.name } }.forEach {
+            add("TKN-S015", Severity.ERROR, "Task '${t.name}' declares no workspace '${it.name}'", it.nameSource)
+        }
         t.params.filter { d -> d.default == null && r.params.none { it.name == d.name } }.forEach {
             add("TKN-S015", Severity.ERROR, "TaskRun does not pass required param '${it.name}'", r.nameSource)
         }
@@ -499,6 +638,12 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             dups(p.allTasks.map { it.name to it.nameSource }, "task")
             dups(p.params.filter { !it.implicit }.map { it.name to it.nameSource }, "param")
             p.params.filter { !it.implicit }.forEach(::objectDefault)
+            paramDecls(p.params, needProperties = false, nameFormat = false)
+            // pipeline_validation.go:796-801 (finally without tasks), :78-79 (an empty spec).
+            if (p.finally.isNotEmpty() && p.tasks.isEmpty())
+                add("TKN-S029", Severity.ERROR, "A Pipeline with finally tasks needs tasks", p.nameSource)
+            else if (p.tasks.isEmpty() && p.params.none { !it.implicit } && p.workspaces.none { !it.implicit } && p.results.isEmpty() && p.description == null)
+                add("TKN-S029", Severity.ERROR, "A Pipeline spec cannot be empty", p.nameSource)
             dups(p.workspaces.filter { !it.implicit }.map { it.name to it.nameSource }, "workspace")
             p.allTasks.forEach(::task)
             results()
@@ -514,6 +659,9 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 add("TKN-S012", Severity.ERROR, "A pipeline task needs exactly one of taskRef, taskSpec, pipelineRef, pipelineSpec" +
                     (if (pt.targetKeys.isEmpty()) "" else " (has ${pt.targetKeys.joinToString()})"), pt.nameSource)
             pt.pipelineResources.forEach { pipelineResources(p.apiVersion, it) }
+            // pipeline_validation.go:485 (params), :272-276 (workspace bindings).
+            dups(pt.params.map { it.name to it.nameSource }, "param")
+            dups(pt.workspaces.map { it.name to it.nameSource }, "workspace binding")
             val anyRef = (pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref
             val ref = anyRef as? Ref.Local
             if (ref?.kind == "ClusterTask")
@@ -562,7 +710,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             (pt.target as? TaskTarget.InlineTask)?.spec?.let { spec ->
                 val passed = pt.params.map { it.name } + (pt.matrix?.params ?: emptyList()).map { it.name } +
                     (pt.matrix?.include ?: emptyList()).map { it.name }
-                taskBody(spec, params + passed, ws + pt.workspaces.map { it.name }, standalone = false)
+                taskBody(spec, params + passed, ws + pt.workspaces.map { it.name }, standalone = false, extraSpecs = p.params)
                 for (text in spec.texts) for (r in VarRefs.find(text.text))
                     if (r is VarRef.TaskResult || r is VarRef.TaskStatus) pipelineRef(r, text.source, pt, inResults = false)
             }
@@ -815,6 +963,21 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         /** resultref.go variableSubstitutionFormat. */
         val VAR_SUBSTITUTION = Regex("""\$\([_a-zA-Z0-9.-]+(\.[_a-zA-Z0-9.-]+)*(\[([0-9]+|\*)])?\)""")
         val VALID_PREFIXES = setOf("params", "tasks", "finally", "context", "workspaces", "results", "tt.params")
+
+        val PARAM_TYPES = setOf("string", "array", "object")
+        /** task_validation.go:40-44, resultref.go:51. */
+        val PARAM_NAME = Regex("^[_a-zA-Z][_a-zA-Z0-9.-]*$")
+        val OBJECT_NAME = Regex("^[_a-zA-Z][_a-zA-Z0-9-]*$")
+        val RESULT_NAME = Regex("^([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]$")
+
+        /** A step field: `steps.<i>.<field>`. Tekton checks array and object param use in these. */
+        val STEP_FIELD = Regex("""steps\.(\d+)\.(.+)""")
+        val STEP_STRING_FIELD = Regex("""name|image|workingDir|script|env\.\d+\.value|volumeMounts\.\d+\.(name|mountPath|subPath)""")
+        val STEP_LIST_FIELD = Regex("""(command|args)\.\d+""")
+        val STEP_RESULT_NAME = Regex("""steps\.\d+\.results\.\d+\.name""")
+        /** substitution.braceMatchingRegex with the prefix `results` / `step.results`. */
+        val RESULT_REF = Regex("""\$\(results(?:\.([^)]*?)|\[["']([^"']*)["']])\)""")
+        val STEP_RESULT_REF = Regex("""\$\(step\.results(?:\.([^)]*?)|\[["']([^"']*)["']])\)""")
 
         val STEP_REF_FORBIDDEN = listOf("image", "command", "args", "script", "workingDir", "env", "volumeMounts", "results")
     }

@@ -180,6 +180,7 @@ object PsiLoader {
             steps = spec?.seq("steps").maps().map { m ->
                 Step(m.str("name"), m.str("image"), m.map("ref")?.let { stepRef(it) }, src(m), paramValues(m.seq("params")), keys(m))
             },
+            sidecars = spec?.seq("sidecars").maps().map { m -> Step(m.str("name"), m.str("image"), null, src(m), keys = keys(m)) },
             source = source, nameSource = nameSrc,
             texts = spec?.let { texts(it, "", emptySet()) } ?: emptyList(),
             pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
@@ -335,6 +336,8 @@ object PsiLoader {
                 source = src(m),
                 nameSource = keySrc(m, "name") ?: src(m),
                 properties = m.map("properties")?.keyValues?.map { it.keyText },
+                typeText = m.str("type"),
+                typeSource = keySrc(m, "type"),
             )
         }
 

@@ -55,6 +55,9 @@ data class ParamSpec(
     val implicit: Boolean = false,
     /** Keys under `properties` of an object param; null when absent (any keys allowed). */
     val properties: List<String>? = null,
+    /** The `type:` as written, when written; [type] is the type Tekton infers. */
+    val typeText: String? = null,
+    val typeSource: SourceRef? = null,
 )
 
 data class ParamValue(val name: String, val value: Value, val source: SourceRef, val nameSource: SourceRef = source)
@@ -195,6 +198,8 @@ data class Task(
     val description: String? = null,
     /** `metadata.namespace`, if written. */
     val namespace: Text? = null,
+    /** Sidecars, modelled like inline steps (name, image, keys). */
+    val sidecars: List<Step> = emptyList(),
 ) : TektonResource
 
 data class Pipeline(

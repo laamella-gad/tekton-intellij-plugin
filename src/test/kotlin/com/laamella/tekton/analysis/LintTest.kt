@@ -298,6 +298,8 @@ class LintTest : BasePlatformTestCase() {
             setOf(
                 "[S004] Param 'git' lacks key(s) 'commit'",
                 "[S004] Param 'repo' lacks key(s) 'revision'",
+                // Tekton rejects a Task object param without properties (ValidateObjectParamsHaveProperties).
+                "[S004] Object param 'loose' needs properties",
             ),
             fs.filter { it.ruleId == "TKN-S004" && it.severity == Severity.ERROR }.map { "[S004] ${it.message}" }.toSet(),
         )
@@ -1075,5 +1077,213 @@ class LintTest : BasePlatformTestCase() {
         """)
         assertEquals(emptyList<String>(), fs.of("TKN-S004"))
         assertEquals(emptyList<String>(), fs.of("TKN-S015"))
+    }
+
+    /** Spec structure, duplicates and run targets as Tekton's webhook rejects them. */
+    fun testSpecStructureAsTekton() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              workspaces:
+                - name: src
+              steps:
+                - name: Build
+                  script: echo
+                - name: dup
+                  image: alpine
+                  script: echo
+                  command: [sh]
+                - name: dup
+                  image: alpine
+              sidecars:
+                - name: side
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: templated
+            spec:
+              stepTemplate:
+                image: alpine
+              steps:
+                - script: echo
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: nosteps
+            spec:
+              params:
+                - name: p
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: onlyfinally
+            spec:
+              finally:
+                - name: f
+                  taskRef:
+                    name: templated
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: empty
+            spec: {}
+            ---
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: a
+                  taskRef:
+                    name: t
+                  params:
+                    - name: x
+                      value: "1"
+                    - name: x
+                      value: "2"
+                  workspaces:
+                    - name: src
+                      workspace: w
+                    - name: src
+                      workspace: w
+              workspaces:
+                - name: w
+            ---
+            apiVersion: tekton.dev/v1
+            kind: PipelineRun
+            metadata:
+              name: norun
+            spec:
+              params:
+                - name: x
+                  value: a
+                - name: x
+                  value: b
+              workspaces:
+                - name: w
+                  emptyDir: {}
+                - name: w
+                  emptyDir: {}
+            ---
+            apiVersion: tekton.dev/v1
+            kind: TaskRun
+            metadata:
+              name: tr
+            spec:
+              taskRef:
+                name: t
+              taskSpec:
+                steps:
+                  - image: alpine
+            ---
+            apiVersion: tekton.dev/v1
+            kind: TaskRun
+            metadata:
+              name: tr2
+            spec:
+              taskRef:
+                name: t
+              workspaces:
+                - name: src
+                  emptyDir: {}
+                - name: other
+                  emptyDir: {}
+        """)
+        assertEquals(
+            setOf(
+                "ERROR A Task needs steps",
+                "ERROR A step needs an image (or a stepTemplate with one)",
+                "ERROR A step cannot have both script and command",
+                "ERROR A sidecar needs an image",
+                "ERROR A Pipeline with finally tasks needs tasks",
+                "ERROR A Pipeline spec cannot be empty",
+            ),
+            fs.sev("TKN-S029").toSet(),
+        )
+        assertEquals(
+            setOf("Duplicate step 'dup'", "Duplicate param 'x'", "Duplicate workspace binding 'src'", "Duplicate workspace 'w'"),
+            fs.of("TKN-S010").toSet(),
+        )
+        assertEquals(3, fs.of("TKN-S010").count { it == "Duplicate param 'x'" || it == "Duplicate workspace 'w'" })
+        assertTrue(fs.of("TKN-S011").contains("Step name 'Build' must be a DNS label (lowercase letters, digits and '-', max 63)"))
+        assertEquals(
+            setOf("A PipelineRun needs pipelineRef or pipelineSpec", "A TaskRun takes taskRef or taskSpec, not both"),
+            fs.of("TKN-S012").toSet(),
+        )
+        assertEquals(listOf("ERROR Task 't' declares no workspace 'other'"), fs.sev("TKN-S015"))
+    }
+
+    /** Param declarations, array/object use in steps, result refs and name formats as Tekton checks them. */
+    fun testParamTypesAndUsageAsTekton() {
+        val fs = lint("""
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              params:
+                - name: arr
+                  type: array
+                - name: obj
+                  properties:
+                    a: {}
+                - name: bad
+                  type: list
+                - name: mism
+                  type: array
+                  default: x
+                - name: 9lives
+                - name: o.k
+                  type: object
+                  properties:
+                    a: {}
+              results:
+                - name: out
+                - name: -bad-
+              steps:
+                - name: s
+                  image: $(params.arr)
+                  args: ["$(params.arr[*])", "pre-$(params.arr[*])", "$(params.arr[0])-x"]
+                  script: |
+                    echo $(params.obj) $(params.obj.a) $(params.obj.b) $(params['9lives'])
+                    echo hi > $(results.out.path) > $(results.nope.path)
+                    echo > $(step.results.mine.path) > $(step.results.other.path)
+                  results:
+                    - name: mine
+                - name: s2
+                  image: alpine
+                  script: echo > $(step.results.free.path)
+        """)
+        assertEquals(
+            setOf(
+                "Param 'bad' has type 'list'; Tekton allows string, array or object",
+                "Param 'mism' is array but its default is string",
+                "Array param 'arr' cannot be used in image; use one item, \$(params.arr[0])",
+                "Array param 'arr' must stand alone in its args item to expand",
+                "Object param 'obj' cannot be used whole here; use a key, \$(params.obj.key)",
+                "Object param 'obj' has no key 'b' in its properties",
+            ),
+            fs.filter { it.ruleId == "TKN-S004" && it.severity == Severity.ERROR }.map { it.message }.toSet(),
+        )
+        assertEquals(
+            setOf("ERROR The Task declares no result 'nope'", "ERROR The step declares no result 'other'"),
+            fs.sev("TKN-S007").toSet(),
+        )
+        assertEquals(
+            setOf(
+                "WARNING Param name '9lives' is invalid: Tekton allows letters, digits, '-', '_' and '.', starting with a letter or '_'",
+                "WARNING Object param name 'o.k' is invalid: Tekton allows letters, digits, '-' and '_', starting with a letter or '_'",
+                "WARNING Result name '-bad-' is invalid: Tekton allows letters, digits, '-', '_' and '.', starting and ending with a letter or digit",
+            ),
+            fs.sev("TKN-S011").toSet(),
+        )
     }
 }
