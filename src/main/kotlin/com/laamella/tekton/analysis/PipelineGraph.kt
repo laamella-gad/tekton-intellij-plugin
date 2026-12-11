@@ -251,7 +251,9 @@ object GraphBuilder {
                 } + pt.workspaces.filter { b -> declWs.none { it.name == b.name } }
                     // Embedded specs accept undeclared workspace bindings (propagated workspaces).
                     .map { Port(it.name, null, if (embeddedTask) PortState.BOUND else PortState.UNKNOWN, it.workspace, it.workspace, it.source) } +
+                    // Undeclared, so no order of their own: follow the pipeline's, which keeps their edges from crossing.
                     propagatedWs.filter { b -> declWs.none { it.name == b.name } }
+                        .sortedBy { b -> pipeline.workspaces.indexOfFirst { it.name == b.workspace } }
                         .map { Port(it.name, null, PortState.BOUND, "${it.workspace} (propagated)", it.workspace, it.source) }
             } else {
                 pt.workspaces.map { Port(it.name, null, PortState.BOUND, it.workspace, it.workspace, it.source) }

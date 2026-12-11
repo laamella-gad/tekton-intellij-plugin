@@ -121,6 +121,30 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals(listOf("STATUS", "TEST_OUTPUT"), (g.node("a") as TaskNode).outputs.map { it.name })
     }
 
+    fun testUndeclaredPropagatedWorkspacesFollowPipelineOrder() {
+        // from tektoncd-pipeline examples/v1/pipelineruns/propagating-workspaces.yaml: the script
+        // mentions the workspaces in another order than the pipeline declares them
+        val f = myFixture.addFileToProject("ws.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              workspaces:
+                - name: shared-data
+                - name: recipe-store
+                - name: password-vault
+              tasks:
+                - name: fetch
+                  taskSpec:
+                    steps:
+                      - image: alpine
+                        script: cat ${'$'}(workspaces.password-vault.path) ${'$'}(workspaces.recipe-store.path) > ${'$'}(workspaces.shared-data.path)/x
+        """.trimIndent()) as YAMLFile
+        val g = TektonModel.graph(project, PsiLoader.load(f).single().resource as Pipeline, f)
+        assertEquals(listOf("shared-data", "recipe-store", "password-vault"), (g.node("fetch") as TaskNode).workspaces.map { it.name })
+    }
+
     fun testTaskStatusRefsAreEdges() {
         // from tektoncd-pipeline examples/v1/pipelineruns/pipelinerun-task-execution-status.yaml
         val f = myFixture.addFileToProject("status.yaml", """
