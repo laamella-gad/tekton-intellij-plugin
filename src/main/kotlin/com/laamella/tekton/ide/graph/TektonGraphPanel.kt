@@ -117,11 +117,11 @@ class TektonGraphPanel(
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
             })
             addSeparator()
-            add(toggle("Pipeline Params", "Show the pipeline params source node", { it.pipelineParams }) { o, v -> o.copy(pipelineParams = v) })
-            add(toggle("Pipeline Results", "Show the pipeline results sink node", { it.pipelineResults }) { o, v -> o.copy(pipelineResults = v) })
-            add(toggle("Workspaces", "Show workspace ports and the pipeline workspaces node", { it.workspaces }) { o, v -> o.copy(workspaces = v) })
-            add(toggle("Literal Values", "Show literal and default values next to ports", { it.literals }) { o, v -> o.copy(literals = v) })
-            add(toggle("Collapse Nodes", "Show task headers only, one edge per task pair", { it.collapse }) { o, v -> o.copy(collapse = v) })
+            add(toggle("Pipeline Params", "Show the pipeline params source node", AllIcons.Nodes.Parameter, { it.pipelineParams }) { o, v -> o.copy(pipelineParams = v) })
+            add(toggle("Pipeline Results", "Show the pipeline results sink node", AllIcons.General.Export, { it.pipelineResults }) { o, v -> o.copy(pipelineResults = v) })
+            add(toggle("Workspaces", "Show workspace ports and the pipeline workspaces node", AllIcons.Nodes.Folder, { it.workspaces }) { o, v -> o.copy(workspaces = v) })
+            add(toggle("Literal Values", "Show literal and default values next to ports", AllIcons.Debugger.Value, { it.literals }) { o, v -> o.copy(literals = v) })
+            add(toggle("Collapse Nodes", "Show task headers only, one edge per task pair", AllIcons.Actions.Collapseall, { it.collapse }) { o, v -> o.copy(collapse = v) })
         }
         val toolbar = ActionManager.getInstance().createActionToolbar("TektonGraph", group, true)
         toolbar.targetComponent = graph
@@ -145,8 +145,8 @@ class TektonGraphPanel(
         rebuild(keepSelection = false)
     }
 
-    private fun toggle(text: String, description: String, get: (ViewOptions) -> Boolean, set: (ViewOptions, Boolean) -> ViewOptions) =
-        object : DumbAwareToggleAction(text, description, null) {
+    private fun toggle(text: String, description: String, icon: javax.swing.Icon, get: (ViewOptions) -> Boolean, set: (ViewOptions, Boolean) -> ViewOptions) =
+        object : DumbAwareToggleAction(text, description, icon) {
             override fun update(e: AnActionEvent) {
                 super.update(e)
                 // The EventListener view has no ports; only "Collapse Nodes" (hide the text lines) applies.

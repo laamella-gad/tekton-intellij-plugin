@@ -757,6 +757,7 @@ Rule severities: native inspection profile (no custom UI).
 | Structure view | Tekton-aware Structure view / File Structure popup (§8.3) alongside the graph |
 | Parameter flow | Ports on nodes (params in, results out), one edge per `$(...)` reference; sources/sinks as view toggles; default on: pipeline params, literal values; off: pipeline results, workspaces, collapse (never automatic). Toggles persisted per project, last-used becomes the default |
 | Graph interaction | Click port pins the value trace, hover shows a tooltip, double-click navigates to YAML |
+| Toolbar toggle icons | Built-in platform icons, so they follow themes: params `Nodes.Parameter`, results `General.Export`, workspaces `Nodes.Folder`, literal values `Debugger.Value`, collapse `Actions.Collapseall` |
 | EventListener view | Reuses the pipeline graph's layout and painter with a portless `ElementNode`, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
