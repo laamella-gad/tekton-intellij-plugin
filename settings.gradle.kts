@@ -1,6 +1,6 @@
 import org.jetbrains.intellij.platform.gradle.extensions.intellijPlatform
 
-rootProject.name = "tekton-pipeline-viewer"
+rootProject.name = "tekton-intellij-plugin"
 
 pluginManagement {
     plugins {
