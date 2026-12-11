@@ -459,8 +459,7 @@ full editor width and can be split next to the YAML or dragged out into its own 
 per Pipeline or PipelineRun, so several graphs can be open side by side. The tab is named after the
 pipeline; same-named pipelines in different folders get the differing folders appended
 (`check · 0.2`), and the tooltip shows kind and file. A tab opens from the gutter icon on a
-Pipeline/PipelineRun `kind:` line, or from *View | Tekton Graph*, which opens the pipeline under the
-caret or else offers a searchable list of the project's pipelines. A tab always shows its own
+Pipeline/PipelineRun `kind:` line. A tab always shows its own
 pipeline; it follows the caret only to select the nodes using the Task under it.
 
 Node-editor style: every task is a box with **input ports** (its params) on the left and **output

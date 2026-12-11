@@ -83,11 +83,4 @@
                              instance="com.laamella.tekton.ide.sources.SourcesConfigurable"/>
         <gotoDeclarationHandler implementation="com.laamella.tekton.ide.lint.TektonGotoDeclarationHandler"/>
     </extensions>
-
-    <actions>
-        <action id="Tekton.ShowGraph" class="com.laamella.tekton.ide.graph.ShowTektonGraphAction"
-                text="Tekton Graph" description="Open the graph of the Tekton pipeline under the caret, or pick one, in an editor tab" icon="/icons/tekton.svg">
-            <add-to-group group-id="ViewMenu" anchor="last"/>
-        </action>
-    </actions>
 </idea-plugin>
