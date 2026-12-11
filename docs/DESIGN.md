@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
 
 ## 1. Goals and non-goals
 
@@ -111,13 +111,20 @@ data class Pipeline(
 ) : TektonResource
 data class PipelineRun(val pipelineRef: Ref?, val pipelineSpec: Pipeline?, val params: List<ParamValue>,
                        val workspaces: List<WorkspaceBinding>, val timeouts: Timeouts?, ...) : TektonResource
-data class TaskRun(...) : TektonResource
+data class TaskRun(val taskRef: Ref?, val taskSpec: Task?, val params: List<ParamValue>,
+                   val workspaces: List<WorkspaceBinding>, ...) : TektonResource
 
 // Triggers (triggers.tekton.dev)
-data class TriggerTemplate(val params: List<ParamSpec>, val resourceTemplates: List<TektonResource>) : TektonResource
-data class TriggerBinding(val params: List<ParamValue>, val cluster: Boolean) : TektonResource  // + ClusterTriggerBinding
-data class Trigger(val bindings: List<Ref>, val template: Ref?) : TektonResource
-data class EventListener(val triggers: List<Trigger /* inline or ref */>) : TektonResource
+data class TriggerTemplate(val params: List<ParamSpec>, val templates: List<ResourceTemplate /* apiVersion, kind, resource? */>,
+                           val texts: List<Text>, ...) : TektonResource
+data class TriggerBinding(val params: List<ParamValue>, ...) : TektonResource      // kind TriggerBinding or ClusterTriggerBinding
+data class TriggerSpec(val name: String?, val bindings: List<BindingEntry /* ref+kind or name/value */>,
+                       val template: TemplateEntry? /* ref or inline spec */, val interceptors: List<Interceptor>,
+                       val triggerRef: Ref.Local? /* EventListener entries only */)
+data class Trigger(val spec: TriggerSpec, val labels: Map<String, String>, ...) : TektonResource
+data class EventListener(val triggers: List<TriggerSpec>, val groups: List<TriggerGroup /* interceptors, matchLabels */>,
+                         val matchLabels: Map<String, String>?, ...) : TektonResource
+// Bindings and interceptors carry a canonical text (keys sorted) for TKN-B012.
 
 data class PipelineTask(
     val name: String,
@@ -415,15 +422,15 @@ suppressor.
 | TKN-S016 | `when` malformed: `input`+`operator`+non-empty `values`, or `cel` alone (which needs the `enable-cel-in-whenexpression` feature flag); refs to unknown results | error |
 | TKN-S017 | Matrix param also in `params`, or matrix on non-array param | error |
 | TKN-S018 | `timeouts`: `tasks + finally > pipeline` | error |
-| TKN-S019 | Deprecated API: `tekton.dev/v1beta1`, `ClusterTask`, `PipelineResources`, `resources:` | warning |
+| TKN-S019 | Deprecated API: `tekton.dev/v1beta1`, `triggers.tekton.dev/v1alpha1`, `ClusterTask`, `PipelineResources`, `resources:` | warning |
 | TKN-S020 | `$(workspaces.w.path)` for undeclared workspace | error |
 | TKN-S021 | StepActions (in *Params & workspaces*). A step with `ref:` also setting a field the StepAction defines (`image`, `command`, `args`, `script`, `workingDir`, `env`, `volumeMounts`, `results`); `params` on a step without `ref`; a required StepAction param not passed, or a param it does not declare (Tekton fails the run on both); a StepAction without `image`, with `script` and `command`, or using `$(params.x)` in its `script`. Param type mismatches are S004, undeclared `$(params.x)` in a StepAction S005, unresolved refs S001 | error |
 | TKN-S022 | Pipelines-in-Pipelines: cycle across pipelines (A → B → A, through `pipelineRef`s and embedded `pipelineSpec`s), reported on the `pipelineRef`. A child Pipeline's params and workspaces get S002/S003/S004/S006 like a Task's; an embedded `pipelineSpec` is checked as a Pipeline that receives the parent's params and workspaces | error |
 | TKN-S023 | Pipelines-in-Pipelines used (`pipelineRef`/`pipelineSpec` need `enable-api-fields: alpha`) | weak warning |
 | TKN-S024 | Custom task (`taskRef`/`taskSpec` with an `apiVersion`, or a kind other than Task, as Tekton classifies them): info that it runs as a CustomRun and its params and results are not checked; error for a missing `kind` or `apiVersion`, or an `apiVersion` not of the form group/version. Shown opaque (dashed) in the graph | error / info |
-| TKN-S025 | TriggerTemplate: `$(tt.params.x)` for undeclared param; unused template param | error / weak warning |
-| TKN-S026 | TriggerTemplate `resourcetemplates`: embedded PipelineRun/TaskRun linted with all rules above | — |
-| TKN-S027 | Trigger/EventListener: binding provides param the template doesn't declare; required template param not bound; unresolved binding/template ref | warning / error |
+| TKN-S025 | TriggerTemplate: `$(tt.params.x)` in `resourcetemplates` for an undeclared param (Tekton's admission webhook rejects it); no `resourcetemplates`; a resource template without kind or apiVersion; a declared param that no resource template uses | error / weak warning |
+| TKN-S026 | TriggerTemplate `resourcetemplates`: embedded PipelineRuns and TaskRuns get all rules above (no own findings). A name or `pipelineRef`/`taskRef` containing `$(...)` is filled in when the trigger fires, so S001/S011 skip it | — |
+| TKN-S027 | Trigger and EventListener triggers: binding/template/`triggerRef` not in the project (error; a ClusterTriggerBinding is a warning, it may live in the cluster only); binding with both ref and name, bad binding kind, inline binding without value, template with both or neither of ref/spec; a param bound twice (Tekton fails the trigger); a binding provides a param the template doesn't declare (warning); a template param without default that no binding provides (error, skipped when a binding is unresolved) | error / warning |
 | TKN-S028 | Malformed variable reference, Tekton won't substitute it: `$params.x`, `${params.x}`, `{params.x}`, `{{params.x}}`, `$( params.x )`, unclosed `$(params.x`, misspelled root (`$(param.x)`, "did you mean `params`?"). Bare `$x` / `${x}` for a declared param outside `script:`, and `$((params.x))`, get a weak warning (§4.1) | warning / weak warning |
 
 ### 7.2 Best practices
@@ -756,6 +763,8 @@ Rule severities: native inspection profile (no custom UI).
 | Graph navigation | Double-click (not Ctrl+Click) navigates to the YAML; a child pipeline opens in its own graph tab from the context menu, no in-place drill-down |
 | Child pipelines | Child Pipeline params/workspaces reuse S002–S006 (same messages, "Pipeline 'x'"); S022 is only the cycle. An embedded `pipelineSpec` opens in its own graph tab too, found by its pipeline task's name |
 | StepAction rules | All StepAction checks are one rule, TKN-S021, in *Params & workspaces*; missing and extra step params are errors because Tekton fails the TaskRun on both. StepActions also get the container best practices (B001/B002/B004/B007/B013, B005, B009) |
+| Triggers rules | S025 and S027 are in *Params & workspaces*. Trigger refs resolve like task refs (same file, project index, directory sources), never remotely. Interceptors and CEL are not checked (§13) |
+| TaskRun | Modelled so TriggerTemplates can lint the runs they create (S026); a standalone TaskRun gets the same rules: S015 for required params and workspaces, S004 on values (an object value is merged with the param's default first, as Tekton does), taskSpec checked like an inline task that receives the run's params. Any `taskRef` kind other than ClusterTask means Task, as in Tekton's TaskRun reconciler |
 | Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
 | Graph preview | Pipeline YAML opens in `TextEditorWithPreview` (via the experimental `TextEditorWithPreviewProvider`), text-only by default; the preview follows the caret within its file |
 | CLI | Never; single Gradle module |

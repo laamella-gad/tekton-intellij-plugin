@@ -35,7 +35,7 @@ class LintContext(
 object Lint {
     fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
         "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
-        "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017", "TKN-S021" -> LintCategory.PARAMS_WORKSPACES
+        "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017", "TKN-S021", "TKN-S025", "TKN-S027" -> LintCategory.PARAMS_WORKSPACES
         "TKN-S019" -> LintCategory.DEPRECATED
         "TKN-S028" -> LintCategory.SYNTAX
         else -> if (ruleId.startsWith("TKN-B")) LintCategory.BEST_PRACTICES else LintCategory.STRUCTURE
@@ -87,20 +87,112 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     fun resource(r: TektonResource) {
         if (r.apiVersion == "tekton.dev/v1beta1" && r.kind in Lint.V1_KINDS)
             add("TKN-S019", Severity.WARNING, "tekton.dev/v1beta1 is deprecated; use tekton.dev/v1", r.nameSource)
+        if (r.apiVersion == "triggers.tekton.dev/v1alpha1")
+            add("TKN-S019", Severity.WARNING, "triggers.tekton.dev/v1alpha1 is deprecated; use triggers.tekton.dev/v1beta1", r.nameSource)
         if (r.kind == "ClusterTask")
             add("TKN-S019", Severity.WARNING, "ClusterTask is deprecated; use a Task with the cluster resolver", r.nameSource)
         r.pipelineResources.forEach {
             add("TKN-S019", Severity.WARNING, "PipelineResources were removed in Tekton v1", it)
         }
-        if (r.name != "(unnamed)" && !Lint.isDnsSubdomain(r.name.removeSuffix("-")))
+        if (r.name != "(unnamed)" && "$(" !in r.name && !Lint.isDnsSubdomain(r.name.removeSuffix("-")))
             add("TKN-S011", Severity.ERROR, "'${r.name}' is not a valid Kubernetes name (lowercase letters, digits, '-' and '.')", r.nameSource)
         when (r) {
             is Task -> taskBody(r, emptySet(), emptySet(), standalone = true)
             is Pipeline -> PipelineChecker(r).check()
             is PipelineRun -> run(r)
             is StepAction -> stepAction(r)
+            is TaskRun -> taskRun(r)
+            is TriggerTemplate -> triggerTemplate(r)
+            is TriggerBinding -> dups(r.params.map { it.name to it.nameSource }, "param")
+            is Trigger -> triggerSpec(r.spec)
+            is EventListener -> eventListener(r)
             is OtherResource -> {}
         }
+    }
+
+    // ---- Triggers (TKN-S025..S027) ----
+
+    /** S025 on the template's own params; S026: the runs in `resourcetemplates` get every rule. */
+    fun triggerTemplate(tt: TriggerTemplate) {
+        if (tt.templates.isEmpty()) add("TKN-S025", Severity.ERROR, "A TriggerTemplate needs resourcetemplates", tt.nameSource)
+        for (rt in tt.templates) {
+            if (rt.kind == null) add("TKN-S025", Severity.ERROR, "A resource template needs a kind", rt.source)
+            else if (rt.apiVersion == null) add("TKN-S025", Severity.ERROR, "A resource template needs an apiVersion", rt.source)
+            rt.resource?.let { resource(it) }
+        }
+        dups(tt.params.map { it.name to it.nameSource }, "param")
+        val declared = tt.params.map { it.name }.toSet()
+        val used = HashSet<String>()
+        for (t in tt.texts) if (t.path.startsWith("resourcetemplates")) for (m in TT_PARAM.findAll(t.text)) {
+            val name = m.groupValues[1]
+            used += name
+            if (name !in declared)
+                add("TKN-S025", Severity.ERROR, "Param '$name' is not declared in the TriggerTemplate's params", t.source, m.value)
+        }
+        tt.params.filter { it.name !in used }.forEach {
+            add("TKN-S025", Severity.WEAK, "Template param '${it.name}' is not used in resourcetemplates", it.nameSource)
+        }
+    }
+
+    /** A Trigger, TriggerBinding or TriggerTemplate by name; S027 when it is not in the project. */
+    fun triggerRef(name: String, kind: String, src: SourceRef): TektonResource? {
+        val ref = Ref.Local(name, kind, src)
+        ctx.resolver.resolve(ref, false)?.let { return it }
+        val why = ctx.resolver.whyNot(ref, false)
+        if (why == Unresolved.Pending || why == Unresolved.Ignored) return null
+        // Cluster-scoped bindings are often installed once per cluster, not kept with the trigger.
+        if (kind == "ClusterTriggerBinding")
+            add("TKN-S027", Severity.WARNING, "ClusterTriggerBinding '$name' is not in the project; it must exist in the cluster", src)
+        else add("TKN-S027", Severity.ERROR, "$kind '$name' not found in the project", src)
+        return null
+    }
+
+    /** S027: bindings against the template's params. Tekton fails the trigger on a param bound twice. */
+    fun triggerSpec(ts: TriggerSpec) {
+        ts.triggerRef?.let { triggerRef(it.name, "Trigger", it.source); return }
+        val tpl = ts.template
+        val template: TriggerTemplate? = when {
+            tpl == null -> { add("TKN-S027", Severity.ERROR, "A trigger needs a template", ts.nameSource); null }
+            tpl.ref != null && tpl.spec != null -> { add("TKN-S027", Severity.ERROR, "A trigger template takes ref or spec, not both", tpl.source); null }
+            tpl.spec != null -> tpl.spec.also { triggerTemplate(it) }
+            tpl.ref != null -> triggerRef(tpl.ref, "TriggerTemplate", tpl.refSource) as? TriggerTemplate
+            else -> { add("TKN-S027", Severity.ERROR, "A trigger template needs ref or spec", tpl.source); null }
+        }
+        val provided = ArrayList<Pair<String, SourceRef>>()
+        var complete = true
+        for (b in ts.bindings) when {
+            b.ref != null && b.name != null -> { complete = false; add("TKN-S027", Severity.ERROR, "A binding takes ref or name/value, not both", b.source) }
+            b.ref != null -> {
+                val kind = b.kind ?: "TriggerBinding"
+                if (kind != "TriggerBinding" && kind != "ClusterTriggerBinding") {
+                    complete = false
+                    add("TKN-S027", Severity.ERROR, "A binding's kind must be TriggerBinding or ClusterTriggerBinding", b.source)
+                } else when (val tb = triggerRef(b.ref, kind, b.refSource)) {
+                    is TriggerBinding -> tb.params.forEach { provided += it.name to b.refSource }
+                    else -> complete = false
+                }
+            }
+            b.name != null -> {
+                if (b.value == null) add("TKN-S027", Severity.ERROR, "Binding '${b.name}' needs a value", b.source)
+                provided += b.name to b.source
+            }
+            else -> { complete = false; add("TKN-S027", Severity.ERROR, "A binding needs ref, or name and value", b.source) }
+        }
+        provided.groupBy { it.first }.filter { it.value.size > 1 }.forEach { (n, all) ->
+            all.forEach { add("TKN-S027", Severity.ERROR, "Param '$n' is bound more than once; the trigger fails", it.second) }
+        }
+        if (template == null || tpl == null) return
+        val what = tpl.ref?.let { "TriggerTemplate '$it'" } ?: "The template"
+        provided.filter { p -> template.params.none { it.name == p.first } }.forEach {
+            add("TKN-S027", Severity.WARNING, "$what declares no param '${it.first}'", it.second)
+        }
+        if (complete) template.params.filter { d -> d.default == null && provided.none { it.first == d.name } }.forEach {
+            add("TKN-S027", Severity.ERROR, "Template param '${it.name}' has no default and no binding provides it", tpl.refSource)
+        }
+    }
+
+    fun eventListener(el: EventListener) {
+        el.triggers.forEach { triggerSpec(it) }
     }
 
     /** TKN-S001 (design §6.3): error for a plain name found nowhere, warning for remote refs. */
@@ -191,9 +283,10 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
      * Checks a Task's own scope. [extraParams]/[extraWs] are names an embedded spec receives from
      * its pipeline without declaring them (propagation).
      */
-    fun taskBody(t: Task, extraParams: Set<String>, extraWs: Set<String>, standalone: Boolean) {
+    /** [passed]: params whose object default a TaskRun completes with the value it passes. */
+    fun taskBody(t: Task, extraParams: Set<String>, extraWs: Set<String>, standalone: Boolean, passed: Set<String> = emptySet()) {
         dups(t.params.map { it.name to it.nameSource }, "param")
-        t.params.forEach(::objectDefault)
+        t.params.filter { it.name !in passed }.forEach(::objectDefault)
         dups(t.workspaces.map { it.name to it.nameSource }, "workspace")
         dups(t.results.map { it.name to it.nameSource }, "result")
         val params = t.params.map { it.name }.toSet() + extraParams
@@ -282,7 +375,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     fun run(r: PipelineRun) {
         val p = ctx.pipelineOf(r)
         val ref = r.pipelineRef as? Ref.Local
-        if (p == null && r.pipelineSpec == null && ref != null)
+        // A name built from trigger params ($(tt.params.x)) is only known when the trigger fires.
+        if (p == null && r.pipelineSpec == null && ref != null && "$(" !in ref.name)
             add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR, "Pipeline '${ref.name}' not found in the project", ref.source)
         if (p != null) {
             p.params.filter { it.default == null }.forEach {
@@ -302,6 +396,33 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             if (r.pipelineSpec != null) PipelineChecker(p).check()
         }
         timeouts(r)
+    }
+
+    /** Like [run]: an embedded taskSpec receives the run's params and workspaces without declaring them. */
+    fun taskRun(r: TaskRun) {
+        // A TaskRun runs a ClusterTask or else a Task, whatever the kind's spelling (`kind: task`).
+        val ref = (r.taskRef as? Ref.Local)?.let { if (it.kind == "ClusterTask") it else it.copy(kind = "Task") } ?: r.taskRef
+        val t = r.taskSpec ?: ref?.let { ctx.resolver.resolve(it, false) as? Task }
+        if (t == null) {
+            if (ref != null && !(ref is Ref.Local && "$(" in ref.name)) unresolved(ref, false)
+            return
+        }
+        val passed = r.params.map { it.name }.toSet()
+        if (r.taskSpec != null) taskBody(t, passed, r.workspaces.map { it.name }.toSet(), standalone = false, passed = passed)
+        t.params.filter { d -> d.default == null && r.params.none { it.name == d.name } }.forEach {
+            add("TKN-S015", Severity.ERROR, "TaskRun does not pass required param '${it.name}'", r.nameSource)
+        }
+        t.workspaces.filter { w -> !w.optional && r.workspaces.none { it.name == w.name } }.forEach {
+            add("TKN-S015", Severity.ERROR, "TaskRun does not bind workspace '${it.name}'", r.nameSource)
+        }
+        val declared = t.params.associateBy { it.name }
+        val used = KeyUse(t.texts.map { it.text })
+        for (pv in r.params) declared[pv.name]?.let { d ->
+            // Tekton merges a passed object with the param's default before checking its keys.
+            val v = pv.value
+            val dv = d.default
+            paramValue(d, if (v is Value.Obj && dv is Value.Obj) pv.copy(value = v.copy(entries = dv.entries + v.entries)) else pv, used)
+        }
     }
 
     fun timeouts(r: PipelineRun) {
@@ -618,6 +739,8 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
 
     companion object {
         /** Step fields a StepAction defines, so a step with `ref` may not set them (container_validation.go). */
+        /** As Tekton Triggers matches template params (`paramsRegexp`). */
+        val TT_PARAM = Regex("""\$\(tt\.params\.([_a-zA-Z][_a-zA-Z0-9.-]*)\)""")
         val API_VERSION = Regex("[^/]+/[^/]+")
 
         val STEP_REF_FORBIDDEN = listOf("image", "command", "args", "script", "workingDir", "env", "volumeMounts", "results")

@@ -9,7 +9,8 @@
             <li>Click a port to trace where a value comes from and where it goes; double-click navigates to the YAML.</li>
             <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
             <li>Inspections for unresolved references, param and workspace mismatches, pipeline structure,
-            deprecated API and malformed <code>$(...)</code> references.</li>
+            deprecated API and malformed <code>$(...)</code> references, covering StepActions, child pipelines,
+            custom tasks, TaskRuns and Triggers (TriggerTemplates, bindings, EventListeners).</li>
             <li>Task sources: resolve refs from local directories, git repositories (raw files over HTTPS),
             Artifact Hub and OCI bundles, per project or globally, with a cache and an offline mode.</li>
             <li>Ctrl+Click on task refs, <code>runAfter</code> entries and <code>$(...)</code> references.</li>

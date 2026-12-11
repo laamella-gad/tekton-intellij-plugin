@@ -84,8 +84,89 @@ object PsiLoader {
                         ?.toMap() ?: emptyMap(),
                     pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
                 )
+                "TaskRun" -> TaskRun(
+                    api, kind, name,
+                    taskRef = spec?.map("taskRef")?.let { ref(it) },
+                    taskSpec = spec?.map("taskSpec")?.let { task(api, "Task", name, it, src(it), nameSrc) },
+                    params = paramValues(spec?.seq("params")),
+                    workspaces = workspaceBindings(spec?.seq("workspaces")),
+                    source = src(top), nameSource = nameSrc,
+                )
+                "TriggerTemplate" -> triggerTemplate(api, kind, name, spec, src(top), nameSrc)
+                "TriggerBinding", "ClusterTriggerBinding" -> TriggerBinding(api, kind, name, paramValues(spec?.seq("params")), src(top), nameSrc)
+                "Trigger" -> Trigger(
+                    api, kind, name,
+                    spec = spec?.let { triggerSpec(it) } ?: TriggerSpec(null, emptyList(), null, emptyList(), src(top)),
+                    labels = strings(meta?.map("labels")),
+                    source = src(top), nameSource = nameSrc,
+                )
+                "EventListener" -> EventListener(
+                    api, kind, name,
+                    triggers = spec?.seq("triggers").maps().map { triggerSpec(it) },
+                    groups = spec?.seq("triggerGroups").maps().map { g ->
+                        TriggerGroup(g.str("name") ?: "", interceptors(g.seq("interceptors")),
+                            strings(g.map("triggerSelector")?.map("labelSelector")?.map("matchLabels")), src(g))
+                    },
+                    source = src(top), nameSource = nameSrc,
+                    matchLabels = spec?.map("labelSelector")?.let { strings(it.map("matchLabels")) },
+                )
                 else -> OtherResource(api, kind, name, src(top), nameSrc)
             }
+        }
+
+        // ---- Triggers ----
+
+        fun triggerTemplate(api: String, kind: String, name: String, spec: YAMLMapping?, source: SourceRef, nameSrc: SourceRef) = TriggerTemplate(
+            api, kind, name,
+            params = paramSpecs(spec?.seq("params")),
+            templates = spec?.seq("resourcetemplates")?.items?.mapNotNull { it.value as? YAMLMapping }?.map { m ->
+                ResourceTemplate(m.str("apiVersion"), m.str("kind"), src(m), resource(m))
+            } ?: emptyList(),
+            source = source, nameSource = nameSrc,
+            texts = spec?.let { texts(it, "", emptySet()) } ?: emptyList(),
+        )
+
+        fun triggerSpec(m: YAMLMapping): TriggerSpec {
+            val tpl = m.map("template")?.let { t ->
+                // v1alpha1 wrote `template.name`; v1beta1 `template.ref`.
+                val ref = t.str("ref") ?: t.str("name")
+                TemplateEntry(
+                    ref,
+                    t.map("spec")?.let { triggerTemplate(t.str("apiversion") ?: "triggers.tekton.dev/v1beta1", "TriggerTemplate", "(inline)", it, src(it), src(t)) },
+                    src(t),
+                    keySrc(t, "ref") ?: keySrc(t, "name") ?: src(t),
+                )
+            }
+            return TriggerSpec(
+                name = m.str("name"),
+                bindings = m.seq("bindings").maps().map { b ->
+                    BindingEntry(b.str("ref"), b.str("kind"), b.str("name"), b.str("value"), src(b), canon(b), keySrc(b, "ref") ?: src(b))
+                },
+                template = tpl,
+                interceptors = interceptors(m.seq("interceptors")),
+                source = src(m),
+                nameSource = keySrc(m, "name") ?: src(m),
+                triggerRef = m.str("triggerRef")?.let { Ref.Local(it, "Trigger", keySrc(m, "triggerRef") ?: src(m)) },
+            )
+        }
+
+        fun interceptors(s: YAMLSequence?): List<Interceptor> = s.maps().map { m ->
+            val label = m.map("ref")?.str("name") ?: if (m.getKeyValueByKey("webhook") != null) "webhook" else "?"
+            // The display name does not change what the interceptor does.
+            Interceptor(label, m.str("name"), src(m), canon(m, skip = "name"))
+        }
+
+        fun strings(m: YAMLMapping?): Map<String, String> = m?.keyValues
+            ?.mapNotNull { kv -> (kv.value as? YAMLScalar)?.let { kv.keyText to it.textValue } }?.toMap() ?: emptyMap()
+
+        /** [v] as text with mapping keys sorted, so equal YAML compares equal whatever the key order. */
+        fun canon(v: YAMLValue?, skip: String? = null): String = when (v) {
+            null -> ""
+            is YAMLScalar -> v.textValue
+            is YAMLSequence -> v.items.joinToString(",", "[", "]") { canon(it.value) }
+            is YAMLMapping -> v.keyValues.filter { it.keyText != skip }.sortedBy { it.keyText }
+                .joinToString(",", "{", "}") { it.keyText + ":" + canon(it.value) }
+            else -> v.text
         }
 
         fun annotations(meta: YAMLMapping?): Map<String, String> = meta?.map("annotations")?.keyValues

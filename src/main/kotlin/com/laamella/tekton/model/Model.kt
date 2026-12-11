@@ -261,6 +261,19 @@ data class PipelineRun(
         }
 }
 
+/** A TaskRun: runs [taskRef] or the embedded [taskSpec]. Modelled for TriggerTemplates (TKN-S026). */
+data class TaskRun(
+    override val apiVersion: String,
+    override val kind: String,
+    override val name: String,
+    val taskRef: Ref?,
+    val taskSpec: Task?,
+    val params: List<ParamValue>,
+    val workspaces: List<WorkspaceBinding>,
+    override val source: SourceRef,
+    override val nameSource: SourceRef = source,
+) : TektonResource
+
 /**
  * A StepAction (`tekton.dev/v1beta1`): a reusable step that Task steps reference with `ref:`.
  * [keys] are the spec's own keys with their sources; [texts] every scalar of the spec.
@@ -279,7 +292,96 @@ data class StepAction(
     val description: String? = null,
 ) : TektonResource
 
-/** Any other Tekton kind (TaskRun, Trigger kinds, ...): recognised and listed, not modelled yet. */
+// ---- Triggers (triggers.tekton.dev) ----
+
+/**
+ * One entry of a TriggerTemplate's `resourcetemplates`. [resource] is set when it is a Tekton kind
+ * the loader models (a PipelineRun, say); its sources point into the template.
+ */
+data class ResourceTemplate(val apiVersion: String?, val kind: String?, val source: SourceRef, val resource: TektonResource?)
+
+/**
+ * A TriggerTemplate. [texts] holds every scalar of the spec (paths `params.0.name`,
+ * `resourcetemplates.0.spec...`), for `$(tt.params.x)` and for comparing templates.
+ */
+data class TriggerTemplate(
+    override val apiVersion: String,
+    override val kind: String,
+    override val name: String,
+    val params: List<ParamSpec>,
+    val templates: List<ResourceTemplate>,
+    override val source: SourceRef,
+    override val nameSource: SourceRef = source,
+    val texts: List<Text> = emptyList(),
+) : TektonResource
+
+/** A TriggerBinding or ClusterTriggerBinding ([kind]). Values are JSONPath-ish text: `$(body.x)`. */
+data class TriggerBinding(
+    override val apiVersion: String,
+    override val kind: String,
+    override val name: String,
+    val params: List<ParamValue>,
+    override val source: SourceRef,
+    override val nameSource: SourceRef = source,
+) : TektonResource
+
+/**
+ * One entry of a trigger's `bindings`: a reference ([ref], with [kind] TriggerBinding or
+ * ClusterTriggerBinding) or an inline `name`/`value` param. [canon] is the entry normalized,
+ * key order ignored, for duplicate detection.
+ */
+data class BindingEntry(
+    val ref: String?, val kind: String?, val name: String?, val value: String?,
+    val source: SourceRef, val canon: String,
+    val refSource: SourceRef = source,
+)
+
+/** A trigger's `template`: by [ref], or an inline [spec]. */
+data class TemplateEntry(val ref: String?, val spec: TriggerTemplate?, val source: SourceRef, val refSource: SourceRef = source)
+
+/** An interceptor: [label] is its `ref.name` (cel, github, ...) or "webhook"; [canon] as for [BindingEntry]. */
+data class Interceptor(val label: String, val name: String?, val source: SourceRef, val canon: String)
+
+/**
+ * A trigger spec: inside a Trigger resource, or one entry of an EventListener's `triggers`.
+ * In an EventListener an entry may instead name a Trigger resource ([triggerRef]).
+ */
+data class TriggerSpec(
+    val name: String?,
+    val bindings: List<BindingEntry>,
+    val template: TemplateEntry?,
+    val interceptors: List<Interceptor>,
+    val source: SourceRef,
+    val nameSource: SourceRef = source,
+    val triggerRef: Ref.Local? = null,
+)
+
+data class Trigger(
+    override val apiVersion: String,
+    override val kind: String,
+    override val name: String,
+    val spec: TriggerSpec,
+    val labels: Map<String, String>,
+    override val source: SourceRef,
+    override val nameSource: SourceRef = source,
+) : TektonResource
+
+/** An EventListener `triggerGroups` entry: shared interceptors, Triggers selected by [matchLabels]. */
+data class TriggerGroup(val name: String, val interceptors: List<Interceptor>, val matchLabels: Map<String, String>, val source: SourceRef)
+
+data class EventListener(
+    override val apiVersion: String,
+    override val kind: String,
+    override val name: String,
+    val triggers: List<TriggerSpec>,
+    val groups: List<TriggerGroup>,
+    override val source: SourceRef,
+    override val nameSource: SourceRef = source,
+    /** `spec.labelSelector.matchLabels`: Trigger resources this listener also serves. */
+    val matchLabels: Map<String, String>? = null,
+) : TektonResource
+
+/** Any other Tekton kind (CustomRun, Interceptors, ...): recognised and listed, not modelled. */
 data class OtherResource(
     override val apiVersion: String,
     override val kind: String,
@@ -323,7 +425,7 @@ fun interface TaskResolver {
         fun of(resources: Collection<TektonResource>) = TaskResolver { ref, wantPipeline ->
             if (ref !is Ref.Local) return@TaskResolver null
             Versions.pick(resources.filter { r -> r.name == ref.name &&
-                (if (wantPipeline) r is Pipeline else ((r is Task || r is StepAction) && (ref.kind ?: "Task") == r.kind)) }, ref.version)
+                (if (wantPipeline) r is Pipeline else (r !is Pipeline && r !is OtherResource && (ref.kind ?: "Task") == r.kind)) }, ref.version)
         }
     }
 }

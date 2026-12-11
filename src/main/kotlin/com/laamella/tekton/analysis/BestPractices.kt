@@ -21,7 +21,14 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
                 r.params.forEach { p -> p.value.strings().forEach { credential(it.text, it.source) } }
             }
             is StepAction -> stepAction(r)
-            is OtherResource -> {}
+            is TaskRun -> {
+                r.taskSpec?.let { task(it, it.source, standalone = false) }
+                r.params.forEach { p -> p.value.strings().forEach { credential(it.text, it.source) } }
+            }
+            is TriggerTemplate -> r.templates.forEach { t -> t.resource?.let { resource(it) } }
+            is Trigger -> r.spec.template?.spec?.let { resource(it) }
+            is EventListener -> r.triggers.forEach { t -> t.template?.spec?.let { resource(it) } }
+            is TriggerBinding, is OtherResource -> {}
         }
     }
 

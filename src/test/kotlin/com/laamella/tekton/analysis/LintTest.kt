@@ -608,6 +608,132 @@ class LintTest : BasePlatformTestCase() {
         assertEquals(LintCategory.STRUCTURE, Lint.categoryOf("TKN-S024"))
     }
 
+    fun testTriggers() {
+        val fs = lint("""
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerTemplate
+            metadata:
+              name: build-template
+            spec:
+              params:
+                - name: revision
+                - name: url
+                  default: https://example.com
+                - name: unused
+                  default: x
+              resourcetemplates:
+                - apiVersion: tekton.dev/v1
+                  kind: PipelineRun
+                  metadata:
+                    generateName: build-$(tt.params.revision)-
+                  spec:
+                    pipelineRef:
+                      name: $(tt.params.pipeline)
+                    params:
+                      - name: url
+                        value: $(tt.params.url)
+                    timeouts:
+                      pipeline: soon
+                - kind: TaskRun
+                - apiVersion: tekton.dev/v1
+                  kind: TaskRun
+                  metadata:
+                    generateName: echo-
+                  spec:
+                    params:
+                      - name: msg
+                        value: $(tt.params.url)
+                    taskSpec:
+                      params:
+                        - name: level
+                      steps:
+                        - image: alpine:3
+                          script: echo $(params.msg) $(params.level) $(params.nope)
+            ---
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerBinding
+            metadata:
+              name: push
+            spec:
+              params:
+                - name: revision
+                  value: $(body.head_commit.id)
+                - name: extra
+                  value: $(body.x)
+            ---
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: EventListener
+            metadata:
+              name: listener
+            spec:
+              triggers:
+                - name: ok
+                  bindings:
+                    - ref: push
+                  template:
+                    ref: build-template
+                - name: missing
+                  bindings:
+                    - ref: nowhere
+                    - ref: shared
+                      kind: ClusterTriggerBinding
+                  template:
+                    ref: no-template
+                - name: inline
+                  bindings:
+                    - name: url
+                      value: $(body.url)
+                    - name: url
+                      value: $(body.other)
+                  template:
+                    ref: build-template
+                - triggerRef: elsewhere
+            ---
+            apiVersion: triggers.tekton.dev/v1alpha1
+            kind: Trigger
+            metadata:
+              name: t
+            spec:
+              bindings:
+                - ref: push
+                  name: both
+              template:
+                spec:
+                  params:
+                    - name: a
+                  resourcetemplates:
+                    - apiVersion: v1
+                      kind: ConfigMap
+                      data:
+                        a: $(tt.params.a)
+                        b: $(tt.params.b)
+        """)
+        assertEquals(listOf(
+            "A resource template needs an apiVersion",
+            "Param 'pipeline' is not declared in the TriggerTemplate's params",
+            "Template param 'unused' is not used in resourcetemplates",
+            "Param 'b' is not declared in the TriggerTemplate's params",
+        ), fs.of("TKN-S025"))
+        assertEquals(listOf(
+            "TriggerTemplate 'build-template' declares no param 'extra'",
+            "TriggerTemplate 'no-template' not found in the project",
+            "TriggerBinding 'nowhere' not found in the project",
+            "ClusterTriggerBinding 'shared' is not in the project; it must exist in the cluster",
+            "Param 'url' is bound more than once; the trigger fails",
+            "Param 'url' is bound more than once; the trigger fails",
+            "Template param 'revision' has no default and no binding provides it",
+            "Trigger 'elsewhere' not found in the project",
+            "A binding takes ref or name/value, not both",
+        ), fs.of("TKN-S027"))
+        // S026: the embedded run is linted; its generated name and its pipelineRef come from trigger params.
+        assertEquals(listOf("'soon' is not a duration (e.g. 1h30m)"), fs.of("TKN-S018"))
+        assertEquals(listOf("Param 'nope' is not declared"), fs.of("TKN-S005"))
+        assertEquals(listOf("TaskRun does not pass required param 'level'"), fs.of("TKN-S015"))
+        assertFalse(fs.ids().any { it == "TKN-S001" || it == "TKN-S011" || it == "TKN-S028" })
+        assertEquals(listOf("triggers.tekton.dev/v1alpha1 is deprecated; use triggers.tekton.dev/v1beta1"), fs.of("TKN-S019"))
+        assertEquals(LintCategory.PARAMS_WORKSPACES, Lint.categoryOf("TKN-S027"))
+    }
+
     fun testUnresolvedRefStates() {
         val f = myFixture.configureByText("u.yaml", """
             apiVersion: tekton.dev/v1
