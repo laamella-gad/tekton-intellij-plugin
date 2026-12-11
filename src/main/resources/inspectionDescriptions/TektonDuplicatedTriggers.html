@@ -1,0 +1,8 @@
+<html><body>
+<p>TKN-B012. Duplicated trigger configuration within one EventListener: Triggers with the same inline
+bindings (a shared TriggerBinding avoids the copies), the same interceptors (a <code>triggerGroup</code>
+runs them once), TriggerTemplates that differ in at most two values (one template with params could
+serve both), and PipelineRuns in different templates repeating the same <code>taskRunTemplate</code>,
+<code>timeouts</code>, <code>workspaces</code> or three or more params.</p>
+<p>Each copy is reported and names the others. Key order is ignored.</p>
+</body></html>

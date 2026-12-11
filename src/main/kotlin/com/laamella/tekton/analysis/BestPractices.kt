@@ -3,9 +3,8 @@ package com.laamella.tekton.analysis
 import com.laamella.tekton.model.*
 
 /**
- * Best-practice rules TKN-B001..B011 (design §7.2). PSI-free. Most rules read a Task's [Task.texts]
+ * Best-practice rules TKN-B001..B013 (design §7.2). PSI-free. Most rules read a Task's [Task.texts]
  * by path: `steps.N.image`, `sidecars.N.script`, `stepTemplate.securityContext.runAsUser`, ...
- * TKN-B012 needs the Triggers model and comes with M6.
  */
 internal class BestPractices(private val ctx: LintContext, private val out: MutableList<Finding>) {
     private fun add(id: String, sev: Severity, msg: String, src: SourceRef, ref: String? = null) {
@@ -27,7 +26,10 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
             }
             is TriggerTemplate -> r.templates.forEach { t -> t.resource?.let { resource(it) } }
             is Trigger -> r.spec.template?.spec?.let { resource(it) }
-            is EventListener -> r.triggers.forEach { t -> t.template?.spec?.let { resource(it) } }
+            is EventListener -> {
+                r.triggers.forEach { t -> t.template?.spec?.let { resource(it) } }
+                duplicatedTriggers(r)
+            }
             is TriggerBinding, is OtherResource -> {}
         }
     }
@@ -238,6 +240,91 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
                 else -> false
             }
         }
+    }
+
+    // ---- TKN-B012: duplicated trigger configuration within one EventListener ----
+
+    /** A trigger of the listener: inline, or the Trigger a `triggerRef` names (then reported at the ref). */
+    private class Entry(val label: String, val spec: TriggerSpec, val at: SourceRef, val template: TriggerTemplate?, val templateAt: SourceRef?)
+
+    private fun duplicatedTriggers(el: EventListener) {
+        val entries = el.triggers.mapIndexedNotNull { i, t ->
+            val ref = t.triggerRef
+            val spec = if (ref == null) t else (ctx.resolver.resolve(ref, false) as? Trigger)?.spec ?: return@mapIndexedNotNull null
+            val label = "'" + (ref?.name ?: t.name ?: "#${i + 1}") + "'"
+            val tpl = spec.template
+            val template = tpl?.spec ?: tpl?.ref?.let { ctx.resolver.resolve(Ref.Local(it, "TriggerTemplate", tpl.refSource), false) as? TriggerTemplate }
+            Entry(label, spec, ref?.source ?: t.nameSource, template, if (ref != null) ref.source else tpl?.refSource)
+        }
+        fun weak(msg: String, at: SourceRef) = add("TKN-B012", Severity.WEAK, msg, at)
+        fun others(e: Entry, all: List<Entry>) = all.filter { it !== e }.joinToString(", ") { it.label }
+
+        // Identical inline bindings.
+        entries.filter { e -> e.spec.bindings.any { it.ref == null } }
+            .groupBy { e -> e.spec.bindings.filter { it.ref == null }.map { it.canon }.sorted() }
+            .values.filter { it.size > 1 }.forEach { same ->
+                same.forEach { e ->
+                    val at = if (e.spec.triggerRef == null) e.spec.bindings.first { it.ref == null }.source else e.at
+                    weak("Trigger ${e.label} has the same inline bindings as ${others(e, same)}; a shared TriggerBinding avoids the copies", at)
+                }
+            }
+        // Identical interceptors (order matters: they run in sequence).
+        entries.filter { it.spec.interceptors.isNotEmpty() }
+            .groupBy { e -> e.spec.interceptors.map { it.canon } }
+            .values.filter { it.size > 1 }.forEach { same ->
+                same.forEach { e ->
+                    val at = if (e.spec.triggerRef == null) e.spec.interceptors.first().source else e.at
+                    weak("Trigger ${e.label} has the same interceptors as ${others(e, same)}; a triggerGroup can run them once for all", at)
+                }
+            }
+        // Templates: one entry per distinct template, wherever it is used.
+        val templates = entries.filter { it.template != null && it.templateAt != null }
+            .distinctBy { it.template!!.source }
+        for ((i, a) in templates.withIndex()) for (b in templates.drop(i + 1)) {
+            val ta = a.template!!
+            val tb = b.template!!
+            val diff = scalarDiff(ta.texts, tb.texts)
+            val name = { e: Entry -> e.spec.template?.ref?.let { "'$it'" } ?: "of trigger ${e.label}" }
+            if (diff != null && diff.size <= 2 && ta.texts.size >= 3) {
+                fun what(x: TriggerTemplate, y: TriggerTemplate) = if (diff.isEmpty()) "is identical to" else "differs only in " +
+                    diff.joinToString(" and ") { p -> "$p ('${x.texts.first { it.path == p }.text}' vs '${y.texts.first { it.path == p }.text}')" } + " from"
+                weak("TriggerTemplate ${name(a)} ${what(ta, tb)} ${name(b)}; one template with params could serve both", a.templateAt!!)
+                weak("TriggerTemplate ${name(b)} ${what(tb, ta)} ${name(a)}; one template with params could serve both", b.templateAt!!)
+                continue
+            }
+            runFields(ta, tb).forEach { field ->
+                weak("PipelineRuns in TriggerTemplates ${name(a)} and ${name(b)} repeat the same $field; Pipeline param defaults or kustomize can hold it once", a.templateAt!!)
+                weak("PipelineRuns in TriggerTemplates ${name(b)} and ${name(a)} repeat the same $field; Pipeline param defaults or kustomize can hold it once", b.templateAt!!)
+            }
+        }
+    }
+
+    /** Paths whose scalar differs, or null when the two have different shapes. Key order is ignored. */
+    private fun scalarDiff(a: List<Text>, b: List<Text>): List<String>? {
+        val ma = a.associate { it.path to it.text }
+        val mb = b.associate { it.path to it.text }
+        if (ma.keys != mb.keys) return null
+        return ma.keys.filter { ma[it] != mb[it] }.sorted()
+    }
+
+    /** PipelineRun fields that two templates' runs share: taskRunTemplate, timeouts, workspaces, ≥ 3 params. */
+    private fun runFields(a: TriggerTemplate, b: TriggerTemplate): List<String> {
+        fun runs(t: TriggerTemplate) = t.templates.withIndex().filter { it.value.resource is PipelineRun }
+        fun part(t: TriggerTemplate, index: Int, key: String) =
+            t.texts.filter { it.path.startsWith("resourcetemplates.$index.spec.$key.") }
+                .map { it.path.removePrefix("resourcetemplates.$index.spec.") to it.text }.toSet()
+        val found = LinkedHashSet<String>()
+        for (ra in runs(a)) for (rb in runs(b)) {
+            for (key in listOf("taskRunTemplate", "timeouts", "workspaces")) {
+                val pa = part(a, ra.index, key)
+                if (pa.isNotEmpty() && pa == part(b, rb.index, key)) found += key
+            }
+            fun params(r: IndexedValue<ResourceTemplate>) =
+                (r.value.resource as PipelineRun).params.map { p -> p.name to p.value.strings().map { it.text } }.toSet()
+            val shared = params(ra).intersect(params(rb))
+            if (shared.size >= 3) found += "params (" + shared.joinToString(", ") { it.first } + ")"
+        }
+        return found.toList()
     }
 
     companion object {

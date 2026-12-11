@@ -197,9 +197,87 @@ class BestPracticesTest : BasePlatformTestCase() {
         assertEquals(Severity.INFO, fs.first { it.ruleId == "TKN-B011" }.severity)
     }
 
+    fun testDuplicatedTriggers() {
+        fun template(name: String, pipeline: String, timeout: String) = """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerTemplate
+            metadata:
+              name: $name
+            spec:
+              params:
+                - name: revision
+              resourcetemplates:
+                - apiVersion: tekton.dev/v1
+                  kind: PipelineRun
+                  metadata:
+                    generateName: run-
+                  spec:
+                    pipelineRef:
+                      name: $pipeline
+                    timeouts:
+                      pipeline: $timeout
+                    params:
+                      - name: revision
+                        value: $(tt.params.revision)
+            ---
+        """.trimIndent()
+        val fs = lint(template("build", "build", "1h") + "\n" + template("deploy", "deploy", "1h") + "\n" +
+            template("scan", "scan-pipeline", "1h").replace("revision", "rev") + "\n" + """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: EventListener
+            metadata:
+              name: listener
+            spec:
+              triggers:
+                - name: build
+                  interceptors:
+                    - ref: {name: cel}
+                      params:
+                        - name: filter
+                          value: header.match('X-GitHub-Event', 'push')
+                  bindings:
+                    - name: revision
+                      value: $(body.after)
+                  template:
+                    ref: build
+                - name: deploy
+                  interceptors:
+                    - name: push only
+                      params:
+                        - value: header.match('X-GitHub-Event', 'push')
+                          name: filter
+                      ref: {name: cel}
+                  bindings:
+                    - value: $(body.after)
+                      name: revision
+                  template:
+                    ref: deploy
+                - name: scan
+                  bindings:
+                    - name: rev
+                      value: $(body.after)
+                  template:
+                    ref: scan
+        """.trimIndent())
+        assertEquals(listOf(
+            "Trigger 'build' has the same inline bindings as 'deploy'; a shared TriggerBinding avoids the copies",
+            "Trigger 'deploy' has the same inline bindings as 'build'; a shared TriggerBinding avoids the copies",
+            "Trigger 'build' has the same interceptors as 'deploy'; a triggerGroup can run them once for all",
+            "Trigger 'deploy' has the same interceptors as 'build'; a triggerGroup can run them once for all",
+            "TriggerTemplate 'build' differs only in resourcetemplates.0.spec.pipelineRef.name ('build' vs 'deploy') from 'deploy'; one template with params could serve both",
+            "TriggerTemplate 'deploy' differs only in resourcetemplates.0.spec.pipelineRef.name ('deploy' vs 'build') from 'build'; one template with params could serve both",
+        ), fs.of("TKN-B012").take(6))
+        assertEquals(listOf(
+            "PipelineRuns in TriggerTemplates 'build' and 'scan' repeat the same timeouts; Pipeline param defaults or kustomize can hold it once",
+            "PipelineRuns in TriggerTemplates 'scan' and 'build' repeat the same timeouts; Pipeline param defaults or kustomize can hold it once",
+            "PipelineRuns in TriggerTemplates 'deploy' and 'scan' repeat the same timeouts; Pipeline param defaults or kustomize can hold it once",
+            "PipelineRuns in TriggerTemplates 'scan' and 'deploy' repeat the same timeouts; Pipeline param defaults or kustomize can hold it once",
+        ), fs.of("TKN-B012").drop(6))
+    }
+
     fun testOneInspectionPerRule() {
         val eps = com.intellij.codeInspection.LocalInspectionEP.LOCAL_INSPECTION.extensionList.filter { it.groupDisplayName == "Best practices" }
-        assertEquals(12, eps.size)
+        assertEquals(13, eps.size)
         eps.forEach { assertNotNull(it.shortName, com.intellij.codeInspection.ex.LocalInspectionToolWrapper(it).loadDescription()) }
         // The profile's level decides: B013 defaults to weak warning, B004 to warning.
         myFixture.enableInspections(com.laamella.tekton.ide.lint.TektonRunsAsRootInspection(), com.laamella.tekton.ide.lint.TektonPrivilegedInspection())

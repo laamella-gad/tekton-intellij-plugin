@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 implemented with M6.
 
 ## 1. Goals and non-goals
 
@@ -448,12 +448,11 @@ suppressor.
 | TKN-B009 | Missing `description` on Pipeline/Task/params | weak warning (off by default) |
 | TKN-B010 | `$(params.x)` interpolated directly into `script` (injection risk) — pass via env. Weak: harmless when only trusted callers set params | weak warning |
 | TKN-B011 | Large inline `taskSpec` (> 5 steps) — suggest extracting to Task | info |
-| TKN-B012 | Duplicated trigger configuration within one EventListener (compared on the normalized model, key order ignored): identical inline `bindings` in several Triggers (→ shared TriggerBinding); identical `interceptors` (→ `triggerGroups`); TriggerTemplates differing in ≤ 2 scalar values (→ one template with params, message names the differences); PipelineRuns repeating the same `taskRunTemplate`, `timeouts`, `workspaces` bindings or ≥ 3 identical params (→ Pipeline param defaults or kustomize; Tekton has no PipelineRun sharing). Reported on each copy, pointing to the others | weak warning |
+| TKN-B012 | Duplicated trigger configuration within one EventListener (compared on the normalized model, key order ignored): identical inline `bindings` in several Triggers (→ shared TriggerBinding); identical `interceptors` (→ `triggerGroups`); TriggerTemplates differing in ≤ 2 scalar values (→ one template with params, message names the differences); PipelineRuns repeating the same `taskRunTemplate`, `timeouts`, `workspaces` bindings or ≥ 3 identical params (→ Pipeline param defaults or kustomize; Tekton has no PipelineRun sharing). Reported on each copy, pointing to the others. Interceptors compare in order, ignoring their display `name`; templates are compared once per distinct template (a template shared by two triggers is not a copy); near-identical templates need ≥ 3 scalars and suppress the PipelineRun-field check for that pair | weak warning |
 
 | TKN-B013 | `runAsUser: 0` or `runAsNonRoot: false` (an absent `runAsNonRoot` is not reported: nearly every Task would be). Weak: some tasks need root | weak warning |
 
-One inspection per rule, in *Tekton | Best practices*; B002 and B009 are off by default. B012
-needs the Triggers model and is implemented with M6.
+One inspection per rule, in *Tekton | Best practices*; B002 and B009 are off by default.
 
 Rule set is extensible via an extension point (`tektonViewer.rule`) so teams can add rules
 later without forking.
@@ -756,7 +755,7 @@ Rule severities: native inspection profile (no custom UI).
 | Extra kinds | StepActions, Pipelines-in-Pipelines, Triggers, custom tasks |
 | Triggers depth | Params only (bindings ↔ template, `$(tt.params.x)`); no interceptor/CEL linting |
 | EventListener view | Header-level graph EventListener → Triggers → bindings/templates → runs → Pipelines, opens the pipeline graph in its own tab (§8.4) |
-| Duplicated trigger config | TKN-B012, weak warning; bindings, interceptors, near-identical templates and PipelineRun fields; only within one EventListener; triggers only (no cross-Pipeline duplicate detection for now) |
+| Duplicated trigger config | TKN-B012, weak warning; bindings, interceptors, near-identical templates and PipelineRun fields; only within one EventListener; triggers only (no cross-Pipeline duplicate detection for now). Findings sit on the EventListener (the inline binding/interceptor, the template ref, or the `triggerRef`), so they show in the file that wires the copies together |
 | Same-name resources | Decided by version (`taskRef.version` vs `app.kubernetes.io/version` label or folder); unknown version = unresolved, never a guess; fixture folders and same-tree preference as heuristics (§6.2) |
 | Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |
 | Tekton semantics | Checked against Tekton/PaC sources: nested and indexed `$(...)` refs, `matrix.include`, refs in inline steps order tasks, pipeline params beat embedded defaults, `workspace:` defaults to the binding name, `properties` → object |

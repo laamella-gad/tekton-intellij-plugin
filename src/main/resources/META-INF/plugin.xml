@@ -78,6 +78,9 @@
         <localInspection language="yaml" shortName="TektonLargeInlineSpec" displayName="Large embedded taskSpec (B011)" groupPath="Tekton" groupName="Best practices"
                          enabledByDefault="true" level="INFORMATION"
                          implementationClass="com.laamella.tekton.ide.lint.TektonLargeInlineSpecInspection"/>
+        <localInspection language="yaml" shortName="TektonDuplicatedTriggers" displayName="Duplicated trigger configuration (B012)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonDuplicatedTriggersInspection"/>
         <localInspection language="yaml" shortName="TektonRunsAsRoot" displayName="Container runs as root (B013)" groupPath="Tekton" groupName="Best practices"
                          enabledByDefault="true" level="WEAK WARNING"
                          implementationClass="com.laamella.tekton.ide.lint.TektonRunsAsRootInspection"/>
