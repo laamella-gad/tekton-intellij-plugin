@@ -96,6 +96,18 @@ class TektonSourcesTest : BasePlatformTestCase() {
         assertEquals(emptyList<Source>(), sources.alsoIn(http, false, "file://" + TektonSources.cacheRoot().resolve("x/clone.yaml")))
     }
 
+    fun testDialogsBuild() {
+        for (askScope in listOf(true, false)) {
+            val d = SourceDialog(project, Source(SourceType.URL, "https://raw.example/"), askScope, "Add")
+            assertEquals(Source(SourceType.URL, "https://raw.example/"), d.source)
+            assertFalse(d.global)
+            com.intellij.openapi.util.Disposer.dispose(d.disposable)
+        }
+        val i = IgnoreDialog(project, listOf("task/x", "task/*"))
+        assertEquals("task/x", i.value)
+        com.intellij.openapi.util.Disposer.dispose(i.disposable)
+    }
+
     fun testBundleLayersAreJson() {
         // OCI bundle layers hold the resource as JSON, which the YAML loader reads as flow mappings.
         val f = myFixture.configureByText("b.yaml",

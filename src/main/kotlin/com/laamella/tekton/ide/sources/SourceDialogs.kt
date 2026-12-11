@@ -20,7 +20,6 @@ import com.laamella.tekton.sources.Remote
 import com.laamella.tekton.sources.Remotes
 import com.laamella.tekton.sources.Source
 import com.laamella.tekton.sources.SourceType
-import javax.swing.ButtonGroup
 import javax.swing.JButton
 import javax.swing.JComponent
 
@@ -45,7 +44,6 @@ class SourceDialog(private val project: Project?, initial: Source, private val a
 
     init {
         this.title = title
-        ButtonGroup().apply { add(projectScope); add(globalScope) }
         type.addActionListener { updateHints() }
         updateHints()
         init()
@@ -85,7 +83,7 @@ class SourceDialog(private val project: Project?, initial: Source, private val a
         row("Location:") { cell(location).align(AlignX.FILL).comment("Directory, repository URL (or prefix), hub endpoint, registry with optional repository prefix, or URL prefix for http refs") }
         row("Option:") { cell(option).align(AlignX.FILL).comment("Git: default revision (main). Hub: artifact (default) or tekton") }
         row("") { cell(test); cell(testResult).align(AlignX.FILL) }
-        if (askScope) {
+        if (askScope) buttonsGroup {
             row("Scope:") { cell(projectScope) }
             row("") { cell(globalScope) }
         }
@@ -123,14 +121,15 @@ class IgnoreDialog(project: Project, patterns: List<String>) : DialogWrapper(pro
 
     init {
         title = "Ignore Unresolved Tekton Ref"
-        ButtonGroup().apply { add(projectScope); add(globalScope) }
         init()
     }
 
     override fun createCenterPanel(): JComponent = panel {
         row("Pattern:") { cell(pattern).align(AlignX.FILL).comment("Matched against kind/name or resolver/name; * matches anything") }
-        row("Scope:") { cell(projectScope) }
-        row("") { cell(globalScope) }
+        buttonsGroup {
+            row("Scope:") { cell(projectScope) }
+            row("") { cell(globalScope) }
+        }
     }
 
     val value: String get() = (pattern.editor.item as? String ?: pattern.item ?: "").trim()
