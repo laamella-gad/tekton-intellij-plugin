@@ -37,7 +37,7 @@ import java.awt.BorderLayout
 import java.awt.event.HierarchyEvent
 import javax.swing.JPanel
 
-/** A Pipeline or PipelineRun shown in a graph tab. */
+/** A Pipeline, PipelineRun or EventListener shown in a graph tab. */
 data class GraphTarget(val kind: String, val name: String, val fileUrl: String) {
     /** Tells same-named entries apart (the differing part of their paths); not part of equality. */
     var detail: String = ""
@@ -147,6 +147,11 @@ class TektonGraphPanel(
 
     private fun toggle(text: String, description: String, get: (ViewOptions) -> Boolean, set: (ViewOptions, Boolean) -> ViewOptions) =
         object : DumbAwareToggleAction(text, description, null) {
+            override fun update(e: AnActionEvent) {
+                super.update(e)
+                // The EventListener view has no ports; only "Collapse Nodes" (hide the text lines) applies.
+                e.presentation.isEnabled = target?.kind != "EventListener" || text == "Collapse Nodes"
+            }
             override fun isSelected(e: AnActionEvent) = get(graph.options)
             override fun setSelected(e: AnActionEvent, state: Boolean) {
                 val o = set(graph.options, state)
@@ -168,6 +173,11 @@ class TektonGraphPanel(
         ReadAction.nonBlocking<Pair<GraphTarget, PipelineGraph?>?> {
             val vf = follow ?: wanted?.let { VirtualFileManager.getInstance().findFileByUrl(it.fileUrl) } ?: return@nonBlocking null
             val file = PsiManager.getInstance(project).findFile(vf) as? YAMLFile ?: return@nonBlocking null
+            if (wanted?.kind == "EventListener" && follow == null) {
+                val el = PsiLoader.load(file).map { it.resource }.filterIsInstance<EventListener>().firstOrNull { it.name == wanted.name }
+                    ?: return@nonBlocking null
+                return@nonBlocking wanted to TektonModel.triggerGraph(project, el, file)
+            }
             val pipelines = PsiLoader.load(file).map { it.resource }.filter { it is Pipeline || it is PipelineRun }
             // a followed file keeps its pipeline while it exists, else falls back to the first one
             val r = pipelines.firstOrNull { wanted != null && it.kind == wanted.kind && it.name == wanted.name }

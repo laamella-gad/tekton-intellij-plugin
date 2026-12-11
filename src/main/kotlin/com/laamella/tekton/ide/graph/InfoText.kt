@@ -1,6 +1,7 @@
 package com.laamella.tekton.ide.graph
 
 import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities
+import com.intellij.ui.ColorUtil
 import com.laamella.tekton.analysis.*
 import com.laamella.tekton.model.TaskTarget
 import com.laamella.tekton.model.Unresolved
@@ -38,6 +39,7 @@ object InfoText {
 
     private fun nodeInfo(graph: PipelineGraph, n: Node): String {
         val lines = ArrayList<Pair<String, String>>()
+        if (n is ElementNode) return elementInfo(graph, n)
         if (n is TaskNode) {
             lines += "ref" to code(n.task.target.display()) + when {
                 n.isUnresolved -> when (val why = n.why) {
@@ -74,6 +76,27 @@ object InfoText {
         val upstream = graph.edges.filter { it.to.node == n.id }.map { it.from.node }.distinct()
         if (downstream.isNotEmpty()) lines += "used by" to code(downstream.joinToString(", "))
         if (upstream.isNotEmpty()) lines += "fed by" to code(upstream.joinToString(", "))
+        return rows(n.title, lines)
+    }
+
+    private fun elementInfo(graph: PipelineGraph, n: ElementNode): String {
+        val lines = ArrayList<Pair<String, String>>()
+        lines += "kind" to esc(n.kind)
+        n.resolved?.source?.file?.let { lines += "from" to code(it.substringAfter("://").let { p -> if (p.length > 70) "…" + p.takeLast(69) else p }) }
+        if (n.unresolved) lines += "ref" to "<font color='gray'>(not found)</font>"
+        n.lines.forEach { l -> lines += "" to code(l) }
+        val downstream = graph.edges.filter { it.from.node == n.id }.mapNotNull { graph.node(it.to.node)?.title }.distinct()
+        val upstream = graph.edges.filter { it.to.node == n.id }.mapNotNull { graph.node(it.from.node)?.title }.distinct()
+        if (upstream.isNotEmpty()) lines += "from" to code(upstream.joinToString(", "))
+        if (downstream.isNotEmpty()) lines += "to" to code(downstream.joinToString(", "))
+        n.issues.forEach { f ->
+            val color = when (f.severity) {
+                Severity.ERROR -> ColorUtil.toHtmlColor(Colors.error)
+                Severity.WARNING -> ColorUtil.toHtmlColor(Colors.warning)
+                else -> "gray"
+            }
+            lines += f.ruleId to "<font color='$color'>${esc(f.message)}</font>"
+        }
         return rows(n.title, lines)
     }
 
@@ -115,8 +138,10 @@ object InfoText {
 
     fun nodeTooltip(graph: PipelineGraph?, n: Node): String? = graph?.let { nodeInfo(it, n) }
 
-    fun edgeTooltip(r: EdgeRoute): String {
+    fun edgeTooltip(graph: PipelineGraph?, r: EdgeRoute): String {
         val e = r.edges.first()
+        if (e.kind == EdgeKind.TRIGGER)
+            return "<html>${esc(graph?.node(e.from.node)?.title ?: e.from.node)} → ${esc(graph?.node(e.to.node)?.title ?: e.to.node)}</html>"
         val head = "${e.from.node.pretty()}${e.from.port?.let { ".$it" } ?: ""} → ${e.to.node.pretty()}${e.to.port?.let { ".$it" } ?: ""}"
         val exprs = r.edges.mapNotNull { it.expression }.distinct()
         return "<html><b>${esc(e.kind.name.lowercase().replace('_', ' '))}</b> ${esc(head)}" +

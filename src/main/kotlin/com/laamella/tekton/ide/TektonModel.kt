@@ -6,6 +6,8 @@ import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiFile
 import com.laamella.tekton.analysis.GraphBuilder
 import com.laamella.tekton.analysis.PipelineGraph
+import com.laamella.tekton.analysis.TriggerGraphBuilder
+import com.laamella.tekton.ide.lint.TektonLint
 import com.laamella.tekton.ide.sources.TektonSources
 import com.laamella.tekton.loader.PsiLoader
 import com.laamella.tekton.loader.TektonResourceIndex
@@ -66,6 +68,24 @@ object TektonModel {
 
     fun graph(project: Project, pipeline: Pipeline, context: PsiFile?): PipelineGraph =
         GraphBuilder.build(pipeline, resolver(project, context))
+
+    /**
+     * The EventListener view (design §8.4), with the lint findings of every file it shows as badges.
+     * Read action required.
+     */
+    fun triggerGraph(project: Project, el: EventListener, context: PsiFile?): PipelineGraph {
+        val resolver = resolver(project, context)
+        val triggers = TektonResourceIndex.all(project, setOf("Trigger")).map { it.resource }.filterIsInstance<Trigger>()
+            .ifEmpty { (context as? YAMLFile)?.let { f -> PsiLoader.load(f).map { it.resource }.filterIsInstance<Trigger>() } ?: emptyList() }
+        val bare = TriggerGraphBuilder.build(el, resolver, triggers, emptyList())
+        val files = (bare.nodes.mapNotNull { it.source?.file } + el.source.file).distinct()
+        val psi = com.intellij.psi.PsiManager.getInstance(project)
+        val findings = files.flatMap { url ->
+            val vf = VirtualFileManager.getInstance().findFileByUrl(url) ?: return@flatMap emptyList()
+            (psi.findFile(vf) as? YAMLFile)?.let { TektonLint.findings(it) } ?: emptyList()
+        }
+        return TriggerGraphBuilder.build(el, resolver, triggers, findings)
+    }
 
     fun navigate(project: Project, src: SourceRef?, focus: Boolean = true) {
         if (src == null || src.file.isEmpty()) return

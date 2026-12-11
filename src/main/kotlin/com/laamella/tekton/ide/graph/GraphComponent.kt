@@ -268,6 +268,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             EdgeKind.RUN_AFTER -> Colors.runAfter to BasicStroke(1.3f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(5f, 4f), 0f)
             EdgeKind.WHEN -> Colors.whenColor to BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(0.5f, 4f), 0f)
             EdgeKind.WORKSPACE -> Colors.workspace to BasicStroke(1.3f)
+            EdgeKind.TRIGGER -> Colors.data to BasicStroke(1.5f)
         }
         g.color = if (sel && !hi) Colors.dim(color) else color
         g.stroke = if (sel && hi) BasicStroke(stroke.lineWidth + 1f, stroke.endCap, stroke.lineJoin, stroke.miterLimit, stroke.dashArray, 0f) else stroke
@@ -308,10 +309,14 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         if (dimmed) g.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.35f)
 
         val task = n as? TaskNode
-        val hasError = task?.let { t -> t.inputs.any { it.state == PortState.MISSING_REQUIRED } || t.workspaces.any { it.state == PortState.MISSING_REQUIRED } } ?: false
-        val hasWarning = task?.let { t -> t.inputs.any { it.state == PortState.UNKNOWN } || t.workspaces.any { it.state == PortState.UNKNOWN } } ?: false
-        val unresolved = task?.isUnresolved ?: false
-        val synthetic = task == null
+        val element = n as? ElementNode
+        val hasError = task?.let { t -> t.inputs.any { it.state == PortState.MISSING_REQUIRED } || t.workspaces.any { it.state == PortState.MISSING_REQUIRED } }
+            ?: (element?.severity == Severity.ERROR)
+        val hasWarning = task?.let { t -> t.inputs.any { it.state == PortState.UNKNOWN } || t.workspaces.any { it.state == PortState.UNKNOWN } }
+            ?: (element?.severity == Severity.WARNING)
+        val hasWeak = element?.severity == Severity.WEAK
+        val unresolved = task?.isUnresolved ?: element?.unresolved ?: false
+        val synthetic = task == null && element == null
         val selected = sel is Selection.OfNode && sel.node == n.id
 
         val shape = RoundRectangle2D.Double(b.x.toDouble(), b.y.toDouble(), b.w.toDouble(), b.h.toDouble(), 10.0, 10.0)
@@ -341,6 +346,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val badge = when {
             hasError -> "✖"
             hasWarning -> "▲"
+            hasWeak -> "●"
             unresolved && task?.why == com.laamella.tekton.model.Unresolved.Pending -> "…"
             unresolved -> "?"
             else -> null
@@ -361,6 +367,13 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
                 else -> Colors.secondary
             }
             g.drawString(badge, b.x + b.w - 20, b.y + 19)
+        }
+        if (element != null && element.lines.isNotEmpty() && !options.collapse) {
+            g.color = Colors.separator
+            g.drawLine(b.x + 1, b.y + m.header - 2, b.x + b.w - 1, b.y + m.header - 2)
+            g.font = smallFont
+            g.color = Colors.foreground
+            element.lines.forEachIndexed { i, line -> drawClipped(g, line, b.x + m.portPad, b.y + m.header + i * m.row + 15, b.x + b.w - 8) }
         }
         if (b.ports.isNotEmpty() && !options.collapse) {
             g.color = Colors.separator
@@ -459,7 +472,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val p = toLayout(e.point)
         l.portAt(p.x, p.y)?.let { (n, pb) -> return InfoText.portTooltip(graph, n.node, pb) }
         l.nodeAt(p.x, p.y)?.let { return InfoText.nodeTooltip(graph, it.node) }
-        edgeAt(l, p)?.let { r -> return InfoText.edgeTooltip(r) }
+        edgeAt(l, p)?.let { r -> return InfoText.edgeTooltip(graph, r) }
         return null
     }
 
@@ -509,6 +522,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     }
 
     private fun showPopup(e: MouseEvent, n: Node) {
+        if (n is ElementNode) return showElementPopup(e, n)
         val t = n as? TaskNode ?: return
         val menu = JPopupMenu()
         menu.add(JMenuItem("Go to PipelineTask").apply { addActionListener { TektonModel.navigate(project, t.source) } })
@@ -526,6 +540,23 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
                 addActionListener {
                     TektonGraphService.getInstance(project).open(GraphTarget(def.kind, def.name, def.source.file))
                 }
+            })
+        }
+        menu.show(this, e.x, e.y)
+    }
+
+    /** EventListener view (design §8.4): go to the YAML; a Pipeline opens in its own graph tab. */
+    private fun showElementPopup(e: MouseEvent, n: ElementNode) {
+        val menu = JPopupMenu()
+        menu.add(JMenuItem("Go to ${n.kind}").apply {
+            isEnabled = n.source != null
+            addActionListener { TektonModel.navigate(project, n.source) }
+        })
+        val p = n.resolved as? com.laamella.tekton.model.Pipeline
+        if (p != null) {
+            menu.addSeparator()
+            menu.add(JMenuItem("Open Pipeline").apply {
+                addActionListener { TektonGraphService.getInstance(project).open(GraphTarget(p.kind, p.name, p.source.file)) }
             })
         }
         menu.show(this, e.x, e.y)
@@ -644,6 +675,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     private inner class Keys : KeyAdapter() {
         override fun keyPressed(e: KeyEvent) {
             val l = layout ?: return
+            // Leave shortcuts with modifiers (Ctrl+F4 closes the tab) to the IDE.
+            if (e.modifiersEx and (KeyEvent.CTRL_DOWN_MASK or KeyEvent.ALT_DOWN_MASK or KeyEvent.META_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK) != 0) return
             when (e.keyCode) {
                 KeyEvent.VK_ENTER, KeyEvent.VK_F4 -> { navigateToSelection(); e.consume() }
                 KeyEvent.VK_ESCAPE -> { select(null); e.consume() }

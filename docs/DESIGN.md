@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 in progress: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 implemented with M6.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 implemented: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027, B012; EventListener view (`analysis/TriggerGraph.kt`). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 implemented with M6.
 
 ## 1. Goals and non-goals
 
@@ -660,6 +660,18 @@ component and layout code as §8.1, but at header level only (no param ports):
 - *Open Pipeline* in a Pipeline node's context menu: open it in its own graph tab.
   Double-click / Enter / F4: navigate to the YAML.
 
+Implementation: the nodes are `ElementNode`s (a kind, a title, text lines, a fixed column) in a
+`PipelineGraph` whose root is the EventListener, so `GraphLayouter` and `GraphComponent` serve both
+views; edges are `EdgeKind.TRIGGER`, header to header. Empty columns are dropped. Inline bindings of
+one trigger form one *(inline bindings)* node; a referenced binding, template, Trigger or Pipeline is
+one node per resource. A trigger without bindings links straight to its template. Each lint finding
+of the shown files goes to the node with the smallest YAML span around it (the entry in the
+EventListener, or the referenced resource); the badge shows the worst: ✖ error, ▲ warning, ● weak
+warning. Pipeline refs built from `$(tt.params.x)` are dashed but get no "?". Group and listener
+selection uses `matchLabels` only (an empty selector selects every Trigger in the project;
+`matchExpressions` and `namespaceSelector` are ignored). Of the view toggles only *Collapse Nodes*
+applies (hides the text lines).
+
 ## 9. Settings
 
 Project level (`.idea/tekton-viewer.xml`, shareable via VCS):
@@ -721,7 +733,7 @@ Rule severities: native inspection profile (no custom UI).
 3. **M3 — Resolution** *(done)*: task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
 4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
 5. **M5 — Best practices** *(done)*: TKN-B001..B011 and B013, one inspection each; B012 with M6.
-6. **M6 — Extended kinds:** StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4), TKN-B012.
+6. **M6 — Extended kinds** *(done)*: StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4), TKN-B012.
 7. **M7 — Marketplace release:** signing, Plugin Verifier, listing, docs.
 8. **Later:** Helm renderer, PipelineRun → TaskRun views.
 
@@ -745,6 +757,7 @@ Rule severities: native inspection profile (no custom UI).
 | Structure view | Tekton-aware Structure view / File Structure popup (§8.3) alongside the graph |
 | Parameter flow | Ports on nodes (params in, results out), one edge per `$(...)` reference; sources/sinks as view toggles; default on: pipeline params, literal values; off: pipeline results, workspaces, collapse (never automatic). Toggles persisted per project, last-used becomes the default |
 | Graph interaction | Click port pins the value trace, hover shows a tooltip, double-click navigates to YAML |
+| EventListener view | Reuses the pipeline graph's layout and painter with a portless `ElementNode`, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI, URL prefix), global or project scope |

@@ -11,7 +11,7 @@ import org.jetbrains.yaml.psi.YAMLDocument
 import org.jetbrains.yaml.psi.YAMLKeyValue
 import org.jetbrains.yaml.psi.YAMLMapping
 
-/** "Show graph" gutter icon on the `kind:` key of a Pipeline or PipelineRun (design §8.1). */
+/** "Show graph" gutter icon on the `kind:` key of a Pipeline, PipelineRun (design §8.1) or EventListener (§8.4). */
 class ShowGraphLineMarkerProvider : LineMarkerProvider {
     override fun getLineMarkerInfo(element: PsiElement): LineMarkerInfo<*>? {
         if (element.node.elementType != YAMLTokenTypes.SCALAR_KEY || element.text != "kind") return null
@@ -19,7 +19,7 @@ class ShowGraphLineMarkerProvider : LineMarkerProvider {
         val top = kv.parent as? YAMLMapping ?: return null
         val doc = top.parent as? YAMLDocument ?: return null
         val (_, kind) = PsiLoader.header(doc) ?: return null
-        if (kind != "Pipeline" && kind != "PipelineRun") return null
+        if (kind != "Pipeline" && kind != "PipelineRun" && kind != "EventListener") return null
         val name = PsiLoader.nameOf(doc) ?: return null
         val url = element.containingFile.virtualFile?.url ?: return null
         val target = GraphTarget(kind, name, url)

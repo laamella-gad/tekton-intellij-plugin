@@ -71,11 +71,13 @@ const val WORKSPACES = "\$workspaces"
 /** port == null → the node header. */
 data class PortRef(val node: String, val port: String?)
 
-enum class EdgeKind { RUN_AFTER, DATA, WHEN, PIPELINE_PARAM, PIPELINE_RESULT, WORKSPACE }
+/** [TRIGGER]: header-to-header links of the EventListener view (design §8.4). */
+enum class EdgeKind { RUN_AFTER, DATA, WHEN, PIPELINE_PARAM, PIPELINE_RESULT, WORKSPACE, TRIGGER }
 
 data class Edge(val from: PortRef, val to: PortRef, val kind: EdgeKind, val expression: String?)
 
-data class PipelineGraph(val pipeline: Pipeline, val nodes: List<Node>, val edges: List<Edge>) {
+/** A pipeline's graph, or the EventListener view ([pipeline] is then the EventListener). */
+data class PipelineGraph(val pipeline: TektonResource, val nodes: List<Node>, val edges: List<Edge>) {
     val taskNodes: List<TaskNode> get() = nodes.filterIsInstance<TaskNode>()
 
     fun node(id: String): Node? = nodes.firstOrNull { it.id == id }

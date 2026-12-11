@@ -117,6 +117,7 @@ object GraphLayouter {
                 is PipelineParamsNode -> opts.pipelineParams && n.outputs.isNotEmpty()
                 is PipelineResultsNode -> opts.pipelineResults && n.inputs.isNotEmpty()
                 is PipelineWorkspacesNode -> opts.workspaces && n.outputs.isNotEmpty()
+                is ElementNode -> true
             }
         }
         val ids = visible.map { it.id }.toSet()
@@ -132,6 +133,7 @@ object GraphLayouter {
         stages.forEachIndexed { i, s -> s.forEach { column[it.id] = i + shift } }
         visible.filterIsInstance<PipelineParamsNode>().forEach { column[it.id] = 0 }
         visible.filterIsInstance<PipelineWorkspacesNode>().forEach { column[it.id] = 0 }
+        visible.filterIsInstance<ElementNode>().forEach { column[it.id] = it.column }
         val lastTaskCol = stages.size - 1 + shift
         visible.filterIsInstance<PipelineResultsNode>().forEach { column[it.id] = lastTaskCol + 1 }
         val columnCount = (column.values.maxOrNull() ?: 0) + 1
@@ -143,7 +145,7 @@ object GraphLayouter {
         val columns = List(columnCount) { ArrayList<Item>() }
         val itemOf = HashMap<String, NodeItem>()
         visible.forEachIndexed { i, n ->
-            val order = (n as? TaskNode)?.order ?: (if (n is PipelineWorkspacesNode) 100000 else -1)
+            val order = (n as? TaskNode)?.order ?: (n as? ElementNode)?.order ?: (if (n is PipelineWorkspacesNode) 100000 else -1)
             val it = NodeItem(n, column[n.id]!!, if (order < 0) i else order)
             itemOf[n.id] = it
             columns[it.column] += it
@@ -321,6 +323,10 @@ object GraphLayouter {
     private fun size(n: Node, opts: ViewOptions, measure: TextMeasure, m: Metrics): Pair<Int, Int> {
         val sub = subtitle(n)
         var w = maxOf(m.minNodeWidth, measure.width(n.title, true) + 56, measure.width(sub, false) + 40)
+        if (n is ElementNode) {
+            n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
+            return w to if (opts.collapse || n.lines.isEmpty()) m.header else m.header + n.lines.size * m.row + m.bottomPad
+        }
         if (opts.collapse) return w to m.header
         val ins = inputsOf(n)
         val outs = outputsOf(n)
@@ -344,6 +350,7 @@ object GraphLayouter {
             n.isCustom -> n.task.target.display()
             else -> "→ " + n.task.target.display()
         }
+        is ElementNode -> n.kind
         else -> ""
     }
 
