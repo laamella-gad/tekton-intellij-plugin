@@ -5,7 +5,7 @@ import com.laamella.tekton.model.*
 enum class Severity { ERROR, WARNING, WEAK, INFO }
 
 /** One IDE inspection per category (design §7). */
-enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, SYNTAX, BEST_PRACTICES, BEST_PRACTICES_STRICT }
+enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, SYNTAX, BEST_PRACTICES }
 
 /**
  * A rule violation at [source]. When [refText] is given, it is the exact text inside [source]
@@ -38,7 +38,6 @@ object Lint {
         "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017" -> LintCategory.PARAMS_WORKSPACES
         "TKN-S019" -> LintCategory.DEPRECATED
         "TKN-S028" -> LintCategory.SYNTAX
-        "TKN-B002", "TKN-B009" -> LintCategory.BEST_PRACTICES_STRICT
         else -> if (ruleId.startsWith("TKN-B")) LintCategory.BEST_PRACTICES else LintCategory.STRUCTURE
     }
 

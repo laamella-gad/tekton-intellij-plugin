@@ -94,7 +94,10 @@ class BestPracticesTest : BasePlatformTestCase() {
         assertEquals(listOf("Image 'alpine' has no tag, so it means :latest; pin a version", "Image 'ubuntu:latest' uses :latest; pin a version"), fs.of("TKN-B001"))
         assertEquals(listOf("Image 'docker:dind' is not pinned by digest (@sha256:…)"), fs.of("TKN-B002"))
         assertEquals(listOf("Steps a without computeResources, and no stepTemplate default").map { it.replace("Steps", "Step") }, fs.of("TKN-B003"))
-        assertEquals(listOf("Privileged container", "Runs as root (runAsUser: 0)"), fs.of("TKN-B004").sorted())
+        assertEquals(listOf("Privileged container"), fs.of("TKN-B004"))
+        assertEquals(listOf("Runs as root (runAsUser: 0)"), fs.of("TKN-B013"))
+        assertEquals(Severity.WEAK, fs.single { it.ruleId == "TKN-B013" }.severity)
+        assertEquals(Severity.WEAK, fs.single { it.ruleId == "TKN-B010" }.severity)
         assertEquals(listOf(
             "Looks like a hard-coded GitHub token; use a Secret",
             "Param 'API_KEY' looks like a secret; params are visible in the run, use a Secret (workspace or env secretKeyRef)",
@@ -104,7 +107,6 @@ class BestPracticesTest : BasePlatformTestCase() {
         assertEquals("#!/bin/bash", fs.single { it.ruleId == "TKN-B007" }.refText)
         assertEquals(listOf("Task has a hard-coded namespace; leave it out and apply with -n"), fs.of("TKN-B008"))
         assertEquals("$(params.gitPassword)", fs.single { it.ruleId == "TKN-B010" }.refText)
-        assertEquals(LintCategory.BEST_PRACTICES_STRICT, fs.first { it.ruleId == "TKN-B002" }.category)
         assertEquals(LintCategory.BEST_PRACTICES, fs.first { it.ruleId == "TKN-B001" }.category)
     }
 
@@ -193,6 +195,31 @@ class BestPracticesTest : BasePlatformTestCase() {
         ), fs.of("TKN-B006").map { it.substringBefore(" may run") }.sorted())
         assertEquals(listOf("Embedded taskSpec has 6 steps; consider a separate Task"), fs.of("TKN-B011"))
         assertEquals(Severity.INFO, fs.first { it.ruleId == "TKN-B011" }.severity)
+    }
+
+    fun testOneInspectionPerRule() {
+        val eps = com.intellij.codeInspection.LocalInspectionEP.LOCAL_INSPECTION.extensionList.filter { it.groupDisplayName == "Best practices" }
+        assertEquals(12, eps.size)
+        eps.forEach { assertNotNull(it.shortName, com.intellij.codeInspection.ex.LocalInspectionToolWrapper(it).loadDescription()) }
+        // The profile's level decides: B013 defaults to weak warning, B004 to warning.
+        myFixture.enableInspections(com.laamella.tekton.ide.lint.TektonRunsAsRootInspection(), com.laamella.tekton.ide.lint.TektonPrivilegedInspection())
+        myFixture.configureByText("s.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: t
+            spec:
+              steps:
+                - name: a
+                  image: alpine:3
+                  securityContext:
+                    runAsUser: 0
+                    privileged: true
+        """.trimIndent())
+        val hs = myFixture.doHighlighting().filter { it.description?.startsWith("[B0") == true || it.description?.startsWith("[B1") == true }
+            .associate { it.description!!.substring(1, 5) to it.severity }
+        assertEquals(mapOf("B013" to com.intellij.lang.annotation.HighlightSeverity.WEAK_WARNING,
+            "B004" to com.intellij.lang.annotation.HighlightSeverity.WARNING), hs)
     }
 
     fun testDescriptions() {

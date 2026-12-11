@@ -42,12 +42,42 @@
         <localInspection language="yaml" shortName="TektonVariableSyntax" displayName="Malformed variable references" groupName="Tekton"
                          enabledByDefault="true" level="WARNING"
                          implementationClass="com.laamella.tekton.ide.lint.TektonVariableSyntaxInspection"/>
-        <localInspection language="yaml" shortName="TektonBestPractices" displayName="Best practices" groupName="Tekton"
+        <localInspection language="yaml" shortName="TektonImageTag" displayName="Image without tag or with :latest (B001)" groupPath="Tekton" groupName="Best practices"
                          enabledByDefault="true" level="WARNING"
-                         implementationClass="com.laamella.tekton.ide.lint.TektonBestPracticesInspection"/>
-        <localInspection language="yaml" shortName="TektonStrictBestPractices" displayName="Strict best practices (digest pinning, descriptions)" groupName="Tekton"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonImageTagInspection"/>
+        <localInspection language="yaml" shortName="TektonImageDigest" displayName="Image not pinned by digest (B002)" groupPath="Tekton" groupName="Best practices"
                          enabledByDefault="false" level="WEAK WARNING"
-                         implementationClass="com.laamella.tekton.ide.lint.TektonStrictBestPracticesInspection"/>
+                         implementationClass="com.laamella.tekton.ide.lint.TektonImageDigestInspection"/>
+        <localInspection language="yaml" shortName="TektonComputeResources" displayName="Steps without computeResources (B003)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonComputeResourcesInspection"/>
+        <localInspection language="yaml" shortName="TektonPrivileged" displayName="Privileged container (B004)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonPrivilegedInspection"/>
+        <localInspection language="yaml" shortName="TektonSecrets" displayName="Secrets in params or values (B005)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonSecretsInspection"/>
+        <localInspection language="yaml" shortName="TektonWorkspaceRace" displayName="Parallel tasks writing one workspace (B006)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonWorkspaceRaceInspection"/>
+        <localInspection language="yaml" shortName="TektonScriptErrexit" displayName="Shell script without set -e (B007)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonScriptErrexitInspection"/>
+        <localInspection language="yaml" shortName="TektonHardcodedNamespace" displayName="Hard-coded namespace (B008)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonHardcodedNamespaceInspection"/>
+        <localInspection language="yaml" shortName="TektonDescriptions" displayName="Missing descriptions (B009)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="false" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonDescriptionsInspection"/>
+        <localInspection language="yaml" shortName="TektonScriptInjection" displayName="Param pasted into a script (B010)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonScriptInjectionInspection"/>
+        <localInspection language="yaml" shortName="TektonLargeInlineSpec" displayName="Large embedded taskSpec (B011)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="INFORMATION"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonLargeInlineSpecInspection"/>
+        <localInspection language="yaml" shortName="TektonRunsAsRoot" displayName="Container runs as root (B013)" groupPath="Tekton" groupName="Best practices"
+                         enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.laamella.tekton.ide.lint.TektonRunsAsRootInspection"/>
         <projectConfigurable parentId="tools" id="tekton.sources" displayName="Tekton Task Sources"
                              instance="com.laamella.tekton.ide.sources.SourcesConfigurable"/>
         <gotoDeclarationHandler implementation="com.laamella.tekton.ide.lint.TektonGotoDeclarationHandler"/>

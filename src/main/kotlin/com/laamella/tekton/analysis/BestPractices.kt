@@ -62,14 +62,14 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
         }
     }
 
-    /** TKN-B004. */
+    /** TKN-B004 (privileged), TKN-B013 (root: often intended, so weak). */
     private fun security(text: Text) {
         val v = text.text.trim().lowercase()
         when (text.key) {
             "privileged" -> if (v == "true") add("TKN-B004", Severity.WARNING, "Privileged container", text.source)
             "allowPrivilegeEscalation" -> if (v == "true") add("TKN-B004", Severity.WARNING, "Privilege escalation allowed", text.source)
-            "runAsUser" -> if (v == "0") add("TKN-B004", Severity.WARNING, "Runs as root (runAsUser: 0)", text.source)
-            "runAsNonRoot" -> if (v == "false") add("TKN-B004", Severity.WARNING, "runAsNonRoot is false", text.source)
+            "runAsUser" -> if (v == "0") add("TKN-B013", Severity.WEAK, "Runs as root (runAsUser: 0)", text.source)
+            "runAsNonRoot" -> if (v == "false") add("TKN-B013", Severity.WEAK, "runAsNonRoot is false", text.source)
         }
     }
 
@@ -102,7 +102,7 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
     /** TKN-B010. */
     private fun scriptParams(text: Text) {
         for (r in VarRefs.find(text.text)) if (r is VarRef.Param && !r.star)
-            add("TKN-B010", Severity.WARNING,
+            add("TKN-B010", Severity.WEAK,
                 "Param '${r.name}' is pasted into the script, so its value can inject commands; pass it through env", text.source, r.text)
     }
 
@@ -132,9 +132,9 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
 
     /** TKN-B009. */
     private fun descriptions(description: String?, kind: String, nameSource: SourceRef, params: List<ParamSpec>) {
-        if (description.isNullOrBlank()) add("TKN-B009", Severity.INFO, "$kind has no description", nameSource)
+        if (description.isNullOrBlank()) add("TKN-B009", Severity.WEAK, "$kind has no description", nameSource)
         params.filter { !it.implicit && it.description.isNullOrBlank() }
-            .forEach { add("TKN-B009", Severity.INFO, "Param '${it.name}' has no description", it.nameSource) }
+            .forEach { add("TKN-B009", Severity.WEAK, "Param '${it.name}' has no description", it.nameSource) }
     }
 
     // ---- Pipeline scope ----
@@ -200,7 +200,7 @@ internal class BestPractices(private val ctx: LintContext, private val out: Muta
                 val b = group[j]
                 if (a.pt.name == b.pt.name || ordered(a.pt.name, b.pt.name) || exclusive(a.pt, b.pt)) continue
                 if (a.binding.subPath != null && b.binding.subPath != null && a.binding.subPath != b.binding.subPath) continue
-                add("TKN-B006", Severity.WARNING,
+                add("TKN-B006", Severity.WEAK,
                     "Tasks '${a.pt.name}' and '${b.pt.name}' may run at the same time and both write workspace '$ws'; add runAfter, readOnly, or distinct subPaths",
                     b.binding.source)
             }

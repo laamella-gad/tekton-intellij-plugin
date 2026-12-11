@@ -4,7 +4,7 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. StepAction refs (S001) come with StepActions in M6. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 (`analysis/BestPractices.kt`) as two inspections; B012 moves to M6 with the Triggers model.
+Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020 and S028 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. StepAction refs (S001) come with StepActions in M6. M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 moves to M6 with the Triggers model.
 
 ## 1. Goals and non-goals
 
@@ -382,11 +382,15 @@ also this plugin's default hub source.
 ## 7. Analysis rules
 
 Each rule: stable ID, default severity, category, `check(ctx): List<Finding>`.
-`Finding(ruleId, severity, message, sourceRef)`. In the IDE each category maps to one
-`LocalInspectionTool` (so users can toggle/adjust severity in the inspection profile). Inspections
-register no suppress actions, and no quick fixes except the settings-only ones on unresolved refs
-(§6.3). `# noinspection <InspectionId>` comments the user
-writes by hand are honored.
+`Finding(ruleId, severity, message, sourceRef)`. In the IDE each structural category (§7.1) maps
+to one `LocalInspectionTool`, and each best-practice rule (§7.2) has its own, so users can toggle
+and re-level them in the inspection profile. Best-practice inspections always highlight at the
+profile's level: many of them flag a team's deliberate choice (root containers, parallel writers,
+params in internal scripts), and turning the one rule off, or down, in the shared profile
+(`.idea/inspectionProfiles/`) is how a team records that choice. Inspections register no suppress
+actions, and no quick fixes except the settings-only ones on unresolved refs (§6.3); the plugin
+never edits YAML. `# noinspection` comments are not supported: the YAML plugin has no inspection
+suppressor.
 
 ### 7.1 Static definition lint
 
@@ -428,18 +432,20 @@ writes by hand are honored.
 | TKN-B001 | Step/sidecar/stepTemplate image without tag or with `:latest` (images built from `$(...)` skipped) | warning |
 | TKN-B002 | Image not pinned by digest (opt-in, off by default) | weak warning |
 | TKN-B003 | Missing `computeResources` (requests/limits) on step and no `stepTemplate` default | weak warning |
-| TKN-B004 | `securityContext.privileged: true`, `allowPrivilegeEscalation: true`, `runAsUser: 0`, `runAsNonRoot: false` (an absent `runAsNonRoot` is not reported: nearly every Task would be) | warning |
+| TKN-B004 | `securityContext.privileged: true` or `allowPrivilegeEscalation: true` | warning |
 | TKN-B005 | Param name ends in a secret word (`password`, `passwd`, `passphrase`, `token`, `apiKey`, `privateKey`, `accessKey`, `clientSecret`; not when its description mentions a Secret, which means it names one), or any value holds a recognisable credential (GitHub/GitLab/Slack tokens, AWS/Google keys, PEM private keys) — use a Secret workspace / env `secretKeyRef` | warning |
-| TKN-B006 | Two tasks without ordering (runAfter / result refs, transitively) bind the same pipeline workspace, the task's declaration is not `readOnly`, no distinct `subPath`s, and their `when` guards do not exclude each other (`in` vs `notin` same values, or `in` disjoint values). Only resolved or embedded tasks count; matrix tasks skipped (possible race) | warning |
+| TKN-B006 | Two tasks without ordering (runAfter / result refs, transitively) bind the same pipeline workspace, the task's declaration is not `readOnly`, no distinct `subPath`s, and their `when` guards do not exclude each other (`in` vs `notin` same values, or `in` disjoint values). Only resolved or embedded tasks count; matrix tasks skipped (possible race). Weak: tasks may write different folders of the workspace, which the plugin cannot see | weak warning |
 | TKN-B007 | `script` with a shell shebang (`sh`, `bash`, …) and neither `-e` on the shebang nor `set -e` / `set -o errexit`, and more than one command. Scripts without a shebang are not reported: Tekton prepends `#!/bin/sh` + `set -e` to those | weak warning |
 | TKN-B008 | Hardcoded `namespace:` in Task/Pipeline definition | weak warning |
-| TKN-B009 | Missing `description` on Pipeline/Task/params | info (off by default) |
-| TKN-B010 | `$(params.x)` interpolated directly into `script` (injection risk) — pass via env | warning |
+| TKN-B009 | Missing `description` on Pipeline/Task/params | weak warning (off by default) |
+| TKN-B010 | `$(params.x)` interpolated directly into `script` (injection risk) — pass via env. Weak: harmless when only trusted callers set params | weak warning |
 | TKN-B011 | Large inline `taskSpec` (> 5 steps) — suggest extracting to Task | info |
 | TKN-B012 | Duplicated trigger configuration within one EventListener (compared on the normalized model, key order ignored): identical inline `bindings` in several Triggers (→ shared TriggerBinding); identical `interceptors` (→ `triggerGroups`); TriggerTemplates differing in ≤ 2 scalar values (→ one template with params, message names the differences); PipelineRuns repeating the same `taskRunTemplate`, `timeouts`, `workspaces` bindings or ≥ 3 identical params (→ Pipeline param defaults or kustomize; Tekton has no PipelineRun sharing). Reported on each copy, pointing to the others | weak warning |
 
-Inspections: *Best practices* (on: B001, B003–B008, B010, B011) and *Strict best practices* (off
-by default: B002, B009). B012 needs the Triggers model and is implemented with M6.
+| TKN-B013 | `runAsUser: 0` or `runAsNonRoot: false` (an absent `runAsNonRoot` is not reported: nearly every Task would be). Weak: some tasks need root | weak warning |
+
+One inspection per rule, in *Tekton | Best practices*; B002 and B009 are off by default. B012
+needs the Triggers model and is implemented with M6.
 
 Rule set is extensible via an extension point (`tektonViewer.rule`) so teams can add rules
 later without forking.
@@ -693,7 +699,7 @@ Rule severities: native inspection profile (no custom UI).
 2. **M2 — Static lint** *(done)*: `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
 3. **M3 — Resolution** *(done)*: task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
 4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
-5. **M5 — Best practices** *(done)*: TKN-B001..B011; B012 with M6.
+5. **M5 — Best practices** *(done)*: TKN-B001..B011 and B013, one inspection each; B012 with M6.
 6. **M6 — Extended kinds:** StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4), TKN-B012.
 7. **M7 — Marketplace release:** signing, Plugin Verifier, listing, docs.
 8. **Later:** Helm renderer, PipelineRun → TaskRun views.
