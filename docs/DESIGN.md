@@ -706,6 +706,16 @@ Rule severities: native inspection profile (no custom UI).
 7. **M7 — Marketplace release:** signing, Plugin Verifier, listing, docs.
 8. **Later:** Helm renderer, PipelineRun → TaskRun views.
 
+**Reminders** (wanted, not yet planned into a milestone):
+
+- **Task usages:** from a Task (or StepAction), see which Pipelines use it and navigate to them, e.g.
+  a gutter icon on the Task's `kind:` line listing the pipelines and the `taskRef`s that resolve to it,
+  and *Find Usages* on the Task name. Must use the same resolver as the graph (§6.2), so a ref counts
+  only if it really resolves to this Task, not merely to one with the same name.
+- **Split editor with graph preview:** Tekton YAML opens in a `TextEditorWithPreview` (text / text +
+  graph / graph, like Markdown), text-only by default, the preview showing the pipeline under the
+  caret. Complements the separate graph tabs (§8.1).
+
 ## 13. Decisions log
 
 | Topic | Decision |
