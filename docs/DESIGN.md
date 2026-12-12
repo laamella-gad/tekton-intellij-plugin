@@ -569,7 +569,8 @@ never switched on automatically, whatever the pipeline size.
   style: solid, in the node border color (`Component.borderColor`) and as thick as the node borders
   (`Colors.STRUCTURE`). Param and result edges are a soft blue (`TektonGraph.dataEdge`, New UI
   palette Blue9 / Blue3; no platform key has this meaning), so they do not outweigh the structure;
-  port dots and the selection keep the strong blue (`TektonGraph.data`). A `when` edge is told apart by where it starts (a
+  bound port dots use the same blue; the selection and the node marker keep the strong blue
+  (`TektonGraph.data`). A `when` edge is told apart by where it starts (a
   param or result port) and by the node's info text.
 - Port state shows issues directly: missing required param, unknown param, unused result.
 
