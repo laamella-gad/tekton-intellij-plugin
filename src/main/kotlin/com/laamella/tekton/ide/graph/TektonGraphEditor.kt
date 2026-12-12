@@ -126,7 +126,7 @@ class TektonGraphTabTitleProvider : EditorTabTitleProvider, DumbAware {
     }
 }
 
-/** Opens graph tabs: one per Pipeline or PipelineRun. */
+/** Opens graph tabs: one per Pipeline, PipelineRun or trigger resource. */
 @Service(Service.Level.PROJECT)
 class TektonGraphService(private val project: Project) {
     /** Opens the tab of [target], or focuses it when it is already open. */

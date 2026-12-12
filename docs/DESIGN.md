@@ -697,7 +697,19 @@ pipeline.yaml
 ### 8.4 EventListener view
 
 Answers "what does this event start?". Opens in its own graph tab (§8.1) from the gutter icon of
-an EventListener. Same painted-graph
+an EventListener, and as the graph half of the split editor of an EventListener file (as Pipeline
+files, §8.1). The other trigger kinds open the same view from their gutter icon, starting at
+themselves:
+
+- Trigger: its own chain, bindings → template → runs → targets.
+- TriggerTemplate: template → runs → targets. What feeds it is not known there, so its params keep
+  their declared look: a default is shown, a param without one is not marked as missing a value.
+- TriggerBinding / ClusterTriggerBinding: every Trigger resource and EventListener inline trigger
+  that uses it (a binding entry without `kind` means TriggerBinding: tektoncd-triggers
+  `pkg/apis/triggers/v1beta1/trigger_defaults.go:42-43`, `pkg/template/resource.go:85-93`), each
+  with its whole chain, so the template params show what all bindings of that trigger give them.
+
+Same painted-graph
 component and layout code as §8.1. Header edges show which element uses which; param ports show
 how an event's values travel (sketch shows headers only):
 

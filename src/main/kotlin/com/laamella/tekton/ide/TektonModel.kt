@@ -87,17 +87,23 @@ object TektonModel {
     fun graph(project: Project, pipeline: Pipeline, context: PsiFile?): PipelineGraph =
         GraphBuilder.build(pipeline, resolver(project, context), findings(project, listOf(pipeline.source.file)))
 
+    /** Kinds shown in the trigger view (design §8.4). */
+    val TRIGGER_KINDS = setOf("EventListener", "Trigger", "TriggerTemplate", "TriggerBinding", "ClusterTriggerBinding")
+
     /**
-     * The EventListener view (design §8.4), with the lint findings of every file it shows as badges.
-     * Read action required.
+     * The trigger view (design §8.4) starting at [root], one of [TRIGGER_KINDS], with the lint findings of
+     * every file it shows as badges. Read action required.
      */
-    fun triggerGraph(project: Project, el: EventListener, context: PsiFile?): PipelineGraph {
+    fun triggerGraph(project: Project, root: TektonResource, context: PsiFile?): PipelineGraph {
         val resolver = resolver(project, context)
-        val triggers = TektonResourceIndex.all(project, setOf("Trigger")).map { it.resource }.filterIsInstance<Trigger>()
-            .ifEmpty { (context as? YAMLFile)?.let { f -> PsiLoader.load(f).map { it.resource }.filterIsInstance<Trigger>() } ?: emptyList() }
-        val bare = TriggerGraphBuilder.build(el, resolver, triggers, emptyList())
-        val files = bare.nodes.mapNotNull { it.source?.file } + el.source.file
-        return TriggerGraphBuilder.build(el, resolver, triggers, findings(project, files))
+        fun <T : TektonResource> all(kind: String, type: Class<T>): List<T> =
+            TektonResourceIndex.all(project, setOf(kind)).map { it.resource }.filterIsInstance(type)
+                .ifEmpty { (context as? YAMLFile)?.let { f -> PsiLoader.load(f).map { it.resource }.filterIsInstance(type) } ?: emptyList() }
+        val triggers = all("Trigger", Trigger::class.java)
+        val listeners = all("EventListener", EventListener::class.java)
+        val bare = TriggerGraphBuilder.build(root, resolver, triggers, listeners, emptyList())
+        val files = bare.nodes.mapNotNull { it.source?.file } + root.source.file
+        return TriggerGraphBuilder.build(root, resolver, triggers, listeners, findings(project, files))
     }
 
     private fun findings(project: Project, files: List<String>): List<Finding> {

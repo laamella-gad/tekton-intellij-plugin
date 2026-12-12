@@ -37,6 +37,15 @@ data class ElementNode(
  * the runs in `resourcetemplates` → the Pipelines/Tasks they reference. A shared ref is one node.
  * Trigger resources are found by the listener's and its groups' `matchLabels` among [triggers].
  *
+ * The same view starts at other trigger kinds (design §8.4):
+ * - a Trigger: its own chain, bindings → template → runs → targets.
+ * - a TriggerTemplate: template → runs → targets. Which bindings feed it is not known here, so its
+ *   params keep their declared look (a default is shown, nothing is marked missing).
+ * - a TriggerBinding or ClusterTriggerBinding: every trigger that uses it, each with its whole chain, so
+ *   the template params show what all of that trigger's bindings give them. A binding entry without a
+ *   `kind` means TriggerBinding (tektoncd-triggers pkg/apis/triggers/v1beta1/trigger_defaults.go:42-43,
+ *   pkg/template/resource.go:85-93).
+ *
  * Header edges show which element uses which; data edges between param ports show how a value
  * travels, as Triggers and Pipelines pass it (tektoncd-triggers):
  * - binding → template param of the same name: `resolveBindingsToParams` (pkg/template/resource.go
@@ -58,7 +67,15 @@ object TriggerGraphBuilder {
     private const val RUN = 5
     private const val TARGET = 6
 
-    fun build(el: EventListener, resolver: TaskResolver, triggers: List<Trigger>, findings: List<Finding>): PipelineGraph {
+    fun build(el: EventListener, resolver: TaskResolver, triggers: List<Trigger>, findings: List<Finding>): PipelineGraph =
+        build(el as TektonResource, resolver, triggers, emptyList(), findings)
+
+    /**
+     * The view of [root]: an EventListener, Trigger, TriggerTemplate, TriggerBinding or ClusterTriggerBinding.
+     * [listeners] are searched for inline triggers that use a binding [root].
+     */
+    fun build(root: TektonResource, resolver: TaskResolver, triggers: List<Trigger>, listeners: List<EventListener>,
+              findings: List<Finding>): PipelineGraph {
         val nodes = LinkedHashMap<String, ElementNode>()
         val spans = HashMap<String, MutableList<SourceRef>>()
         val edges = LinkedHashSet<Edge>()
@@ -111,19 +128,10 @@ object TriggerGraphBuilder {
             passed.filter { it.name in declared }.forEach { data(runId, it.name, id, it.name, it.value.display()) }
         }
 
-        fun template(from: List<String>, tpl: TemplateEntry?, owner: String) {
-            if (tpl == null) return
-            val t = tpl.spec ?: tpl.ref?.let { resolver.resolve(Ref.Local(it, "TriggerTemplate", tpl.refSource), false) as? TriggerTemplate }
-            val id = when {
-                tpl.spec != null -> "$owner/template"
-                t != null -> key(t)
-                else -> "TriggerTemplate?${tpl.ref}"
-            }
+        fun templateNode(from: List<String>, t: TriggerTemplate?, id: String, title: String, source: SourceRef?, span: List<SourceRef?>) {
             val fresh = id !in nodes
             val ports = specPorts(t?.params ?: emptyList())
-            node(id, "TriggerTemplate", t?.name?.takeIf { tpl.spec == null } ?: tpl.ref ?: "(inline template)", TEMPLATE,
-                if (tpl.spec != null) tpl.source else t?.nameSource ?: tpl.refSource, emptyList(), t, t == null,
-                listOf(tpl.source, t?.source?.takeIf { tpl.spec == null }), ports, ports, passThrough = true)
+            node(id, "TriggerTemplate", title, TEMPLATE, source, emptyList(), t, t == null, span, ports, ports, passThrough = true)
             from.forEach { b ->
                 edge(b, id)
                 // Binding params reach the template params of the same name.
@@ -163,6 +171,18 @@ object TriggerGraphBuilder {
             }
         }
 
+        fun template(from: List<String>, tpl: TemplateEntry?, owner: String) {
+            if (tpl == null) return
+            val t = tpl.spec ?: tpl.ref?.let { resolver.resolve(Ref.Local(it, "TriggerTemplate", tpl.refSource), false) as? TriggerTemplate }
+            val id = when {
+                tpl.spec != null -> "$owner/template"
+                t != null -> key(t)
+                else -> "TriggerTemplate?${tpl.ref}"
+            }
+            templateNode(from, t, id, t?.name?.takeIf { tpl.spec == null } ?: tpl.ref ?: "(inline template)",
+                if (tpl.spec != null) tpl.source else t?.nameSource ?: tpl.refSource, listOf(tpl.source, t?.source?.takeIf { tpl.spec == null }))
+        }
+
         /** A trigger's bindings and template; [id] is the trigger node. */
         fun body(id: String, ts: TriggerSpec) {
             val inline = ts.bindings.filter { it.ref == null }
@@ -182,7 +202,7 @@ object TriggerGraphBuilder {
             template(bindingIds.ifEmpty { listOf(id) }, ts.template, id)
         }
 
-        fun trigger(from: String, ts: TriggerSpec, index: Int) {
+        fun trigger(from: String, el: EventListener, ts: TriggerSpec, index: Int) {
             val ref = ts.triggerRef
             if (ref != null) {
                 val r = resolver.resolve(ref, false) as? Trigger
@@ -201,25 +221,52 @@ object TriggerGraphBuilder {
             body(id, ts)
         }
 
-        fun resourceTrigger(from: String, t: Trigger) {
+        fun resourceTrigger(from: String?, t: Trigger) {
             val id = key(t)
             val fresh = id !in nodes
-            edge(from, node(id, "Trigger", t.name, TRIGGER, t.nameSource, interceptorLines(t.spec.interceptors), t, false, listOf(t.source)))
+            node(id, "Trigger", t.name, TRIGGER, t.nameSource, interceptorLines(t.spec.interceptors), t, false, listOf(t.source))
+            from?.let { edge(it, id) }
             if (fresh) body(id, t.spec)
         }
 
-        val root = node(key(el), "EventListener", el.name, EL, el.nameSource,
+        fun listener(el: EventListener) = node(key(el), "EventListener", el.name, EL, el.nameSource,
             el.matchLabels?.let { m -> listOf("selects " + m.entries.joinToString(", ") { "${it.key}=${it.value}" }.ifEmpty { "all Triggers" }) } ?: emptyList(),
             el, false, listOf(el.source))
-        el.triggers.forEachIndexed { i, ts -> trigger(root, ts, i) }
-        el.groups.forEach { g ->
-            val gid = node("${key(el)}/group:${g.name}", "triggerGroup", g.name, GROUP, g.source,
-                interceptorLines(g.interceptors) + ("selects " + g.matchLabels.entries.joinToString(", ") { "${it.key}=${it.value}" }.ifEmpty { "all Triggers" }),
-                span = listOf(g.source))
-            edge(root, gid)
-            triggers.filter { selects(it.labels, g.matchLabels) }.forEach { resourceTrigger(gid, it) }
+
+        // A template with nothing in front of it: its params' sources are unknown here.
+        var standalone: String? = null
+        when (root) {
+            is EventListener -> {
+                val el = root
+                val rootId = listener(el)
+                el.triggers.forEachIndexed { i, ts -> trigger(rootId, el, ts, i) }
+                el.groups.forEach { g ->
+                    val gid = node("${key(el)}/group:${g.name}", "triggerGroup", g.name, GROUP, g.source,
+                        interceptorLines(g.interceptors) + ("selects " + g.matchLabels.entries.joinToString(", ") { "${it.key}=${it.value}" }.ifEmpty { "all Triggers" }),
+                        span = listOf(g.source))
+                    edge(rootId, gid)
+                    triggers.filter { selects(it.labels, g.matchLabels) }.forEach { resourceTrigger(gid, it) }
+                }
+                el.matchLabels?.let { m -> triggers.filter { selects(it.labels, m) }.forEach { resourceTrigger(rootId, it) } }
+            }
+            is Trigger -> resourceTrigger(null, root)
+            is TriggerTemplate -> {
+                standalone = key(root)
+                templateNode(emptyList(), root, key(root), root.name, root.nameSource, listOf(root.source))
+            }
+            is TriggerBinding -> {
+                // A binding entry without a kind means TriggerBinding (trigger_defaults.go:42-43, resource.go:85-93).
+                fun uses(ts: TriggerSpec) = ts.bindings.any { it.ref == root.name && (it.kind ?: "TriggerBinding") == root.kind }
+                triggers.filter { uses(it.spec) }.forEach { resourceTrigger(null, it) }
+                listeners.forEach { el ->
+                    el.triggers.forEachIndexed { i, ts -> if (ts.triggerRef == null && uses(ts)) trigger(listener(el), el, ts, i) }
+                }
+                // Unused, or its users resolve the name to another binding of the same name.
+                node(key(root), root.kind, root.name, BINDING, root.nameSource, resolved = root, span = listOf(root.source),
+                    outputs = valuePorts(root.params))
+            }
+            else -> {}
         }
-        el.matchLabels?.let { m -> triggers.filter { selects(it.labels, m) }.forEach { resourceTrigger(root, it) } }
 
         val byNode = Findings.byNode(spans, findings)
 
@@ -253,7 +300,8 @@ object TriggerGraphBuilder {
                     continue
                 }
                 // Binding values by name over the defaults (event.go 111-160); `p.expression` is the default.
-                TEMPLATE, TARGET -> n.inputs.map { p ->
+                TEMPLATE, TARGET -> if (n.id == standalone) n.inputs.onEach { p -> p.expression?.let { raw[n.id to p.name] = it } }
+                else n.inputs.map { p ->
                     val bound = (n.id to p.name) in incoming
                     val v = if (bound) fromEdges(n.id, p) else p.expression
                     v?.let { raw[n.id to p.name] = it }
@@ -287,7 +335,7 @@ object TriggerGraphBuilder {
             n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
                 outputs = if (n.passThrough) inputs.map(::passedOn) else filledOut[n.id] ?: n.outputs)
         }
-        return PipelineGraph(el, out, edges.toList())
+        return PipelineGraph(root, out, edges.toList())
     }
 
     /**

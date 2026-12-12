@@ -16,7 +16,7 @@ import java.beans.PropertyChangeListener
 import javax.swing.JComponent
 
 /**
- * Split editor for YAML files with a Pipeline or PipelineRun: text, text + graph, or graph, like
+ * Split editor for YAML files with a Pipeline, PipelineRun or EventListener: text, text + graph, or graph, like
  * Markdown (design §8.1). Opens text-only; the IDE remembers the layout per file.
  */
 class TektonSplitEditorProvider : TextEditorWithPreviewProvider(TektonGraphPreviewProvider()) {
@@ -50,11 +50,11 @@ class TektonGraphPreviewProvider : FileEditorProvider, DumbAware {
     override fun getPolicy() = FileEditorPolicy.PLACE_AFTER_DEFAULT_EDITOR
 
     companion object {
-        private val KIND = Regex("""(?m)^kind:\s*["']?(Pipeline|PipelineRun)["']?\s*(#.*)?$""")
+        private val KIND = Regex("""(?m)^kind:\s*["']?(Pipeline|PipelineRun|EventListener)["']?\s*(#.*)?$""")
         private const val MAX_SIZE = 1 shl 20
 
         /**
-         * Cheap check when a file opens: a YAML file with a top-level `kind: Pipeline` or `kind: PipelineRun`
+         * Cheap check when a file opens: a YAML file with a top-level `kind: Pipeline`, `PipelineRun` or `EventListener`
          * line. Text only, so it works while indexing; a file that becomes a pipeline later gets the split
          * editor when reopened.
          */

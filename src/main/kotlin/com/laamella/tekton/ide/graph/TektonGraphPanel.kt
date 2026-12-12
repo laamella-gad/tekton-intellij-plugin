@@ -37,7 +37,7 @@ import java.awt.BorderLayout
 import java.awt.event.HierarchyEvent
 import javax.swing.JPanel
 
-/** A Pipeline, PipelineRun or EventListener shown in a graph tab. */
+/** A Pipeline, PipelineRun or trigger kind ([TektonModel.TRIGGER_KINDS]) shown in a graph tab. */
 data class GraphTarget(val kind: String, val name: String, val fileUrl: String) {
     /** Tells same-named entries apart (the differing part of their paths); not part of equality. */
     var detail: String = ""
@@ -149,8 +149,8 @@ class TektonGraphPanel(
         object : DumbAwareToggleAction(text, description, icon) {
             override fun update(e: AnActionEvent) {
                 super.update(e)
-                // The EventListener view has no ports; only "Collapse Nodes" (hide the text lines) applies.
-                e.presentation.isEnabled = target?.kind != "EventListener" || text == "Collapse Nodes"
+                // The pipeline nodes (params, results, workspaces) are not in the trigger view; "Collapse Nodes" applies.
+                e.presentation.isEnabled = target?.kind !in TektonModel.TRIGGER_KINDS || text == "Collapse Nodes"
             }
             override fun isSelected(e: AnActionEvent) = get(graph.options)
             override fun setSelected(e: AnActionEvent, state: Boolean) {
@@ -173,18 +173,20 @@ class TektonGraphPanel(
         ReadAction.nonBlocking<Pair<GraphTarget, PipelineGraph?>?> {
             val vf = follow ?: wanted?.let { VirtualFileManager.getInstance().findFileByUrl(it.fileUrl) } ?: return@nonBlocking null
             val file = PsiManager.getInstance(project).findFile(vf) as? YAMLFile ?: return@nonBlocking null
-            if (wanted?.kind == "EventListener" && follow == null) {
-                val el = PsiLoader.load(file).map { it.resource }.filterIsInstance<EventListener>().firstOrNull { it.name == wanted.name }
-                    ?: return@nonBlocking null
-                return@nonBlocking wanted to TektonModel.triggerGraph(project, el, file)
+            val all = PsiLoader.load(file).map { it.resource }
+            if (wanted != null && wanted.kind in TektonModel.TRIGGER_KINDS) {
+                all.firstOrNull { it.kind == wanted.kind && it.name == wanted.name }?.let { return@nonBlocking wanted to TektonModel.triggerGraph(project, it, file) }
+                if (follow == null) return@nonBlocking null
             }
-            val pipelines = PsiLoader.load(file).map { it.resource }.filter { it is Pipeline || it is PipelineRun }
+            // A followed file shows its Pipelines, PipelineRuns and EventListeners (the kinds the split editor opens for).
+            val pipelines = all.filter { it is Pipeline || it is PipelineRun || (follow != null && it is EventListener) }
             // a followed file keeps its pipeline while it exists, else falls back to the first one
             val r = pipelines.firstOrNull { wanted != null && it.kind == wanted.kind && it.name == wanted.name }
                 ?: wanted?.takeIf { it.kind == "Pipeline" }?.let { w -> embeddedPipelines(pipelines).firstOrNull { it.name == w.name } }
                 ?: (if (follow != null) pipelines.firstOrNull() else null)
                 ?: return@nonBlocking null
             val shown = GraphTarget(r.kind, r.name, r.source.file)
+            if (r is EventListener) return@nonBlocking shown to TektonModel.triggerGraph(project, r, file)
             shown to TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
         }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { result ->
             val shown = result?.first
@@ -243,7 +245,7 @@ class TektonGraphPanel(
     }
 
     /**
-     * Caret in a Task → select the nodes using it; caret in another Pipeline/PipelineRun of the
+     * Caret in a Task → select the nodes using it; caret in another Pipeline/PipelineRun/EventListener of the
      * followed file → show that one (design §8.1).
      */
     private fun followCaret(editor: Editor) {
@@ -253,7 +255,7 @@ class TektonGraphPanel(
             val f = PsiManager.getInstance(project).findFile(vf) as? YAMLFile ?: return@nonBlocking null
             PsiLoader.load(f).firstOrNull { it.document.textRange.containsOffset(offset) }?.resource
         }.expireWith(this).finishOnUiThread(ModalityState.any()) { r ->
-            if ((r is Pipeline || r is PipelineRun) && vf == follow) {
+            if ((r is Pipeline || r is PipelineRun || r is EventListener) && vf == follow) {
                 val t = GraphTarget(r.kind, r.name, r.source.file)
                 if (t != target) {
                     target = t

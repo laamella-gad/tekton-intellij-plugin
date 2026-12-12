@@ -108,6 +108,45 @@ class TriggerGraphTest : BasePlatformTestCase() {
     private fun PipelineGraph.el(title: String) = nodes.filterIsInstance<ElementNode>().single { it.title == title }
     private fun PipelineGraph.next(title: String) = edges.filter { it.from.node == el(title).id }.map { node(it.to.node)!!.title }
 
+    /** A graph of each trigger kind (design §8.4); kinds without one get no gutter icon. */
+    fun testOtherTriggerKindsAreRoots() {
+        graph()
+        val file = myFixture.findFileInTempDir("triggers.yaml")
+        val psi = psiManager.findFile(file) as YAMLFile
+        val res = PsiLoader.load(psi).map { it.resource }
+        fun of(kind: String) = TektonModel.triggerGraph(project, res.single { it.kind == kind }, psi)
+
+        fun PipelineGraph.uses(title: String) =
+            edges.filter { it.kind == EdgeKind.TRIGGER && it.from.node == el(title).id }.map { node(it.to.node)!!.title }
+        val trigger = of("Trigger")
+        assertEquals(listOf("push-binding"), trigger.uses("labelled"))
+        assertEquals(listOf("build-template"), trigger.uses("push-binding"))
+        assertEquals("build-and-deploy", trigger.uses(trigger.uses("build-template").single()).single())
+
+        // Nothing feeds a template on its own, so a param without a default is not marked as missing a value.
+        val template = of("TriggerTemplate")
+        assertEquals(setOf("TriggerTemplate", "PipelineRun", "Pipeline"), template.nodes.map { (it as ElementNode).kind }.toSet())
+        assertEquals(listOf(PortState.BOUND), template.el("build-template").inputs.map { it.state })
+
+        // Every trigger that uses the binding, with its whole chain: the labelled Trigger and the listener's "build".
+        val binding = of("TriggerBinding")
+        val titles = binding.nodes.map { it.title }
+        assertTrue(titles.toString(), titles.containsAll(listOf("labelled", "github-push", "build", "push-binding", "build-template", "build-and-deploy")))
+        assertFalse(titles.toString(), "scan" in titles)
+        assertEquals(1, titles.count { it == "push-binding" })
+        assertEquals(listOf(PortState.BOUND), binding.el("build-template").inputs.map { it.state })
+
+        val provider = ShowGraphLineMarkerProvider()
+        fun marked(text: String) = myFixture.configureByText("k${text.hashCode()}.yaml", text).let { f ->
+            com.intellij.psi.util.PsiTreeUtil.collectElements(f) { true }.any { provider.getLineMarkerInfo(it) != null }
+        }
+        for (kind in listOf("Trigger", "TriggerTemplate", "TriggerBinding", "ClusterTriggerBinding", "EventListener"))
+            assertTrue(kind, marked("apiVersion: triggers.tekton.dev/v1beta1\nkind: $kind\nmetadata:\n  name: x\n"))
+        assertFalse(marked("apiVersion: tekton.dev/v1\nkind: Task\nmetadata:\n  name: x\n"))
+        // EventListener files get the text + graph editor too.
+        assertTrue(TektonGraphPreviewProvider.isPipelineFile(myFixture.findFileInTempDir("listener.yaml")))
+    }
+
     fun testColumnsAndSharedRefs() {
         val g = graph()
         val columns = g.nodes.filterIsInstance<ElementNode>().groupBy { it.column }.toSortedMap()
