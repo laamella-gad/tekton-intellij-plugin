@@ -715,7 +715,7 @@ how an event's values travel (sketch shows headers only):
 
 ```
  EventListener ─┬─ Trigger build ── push-binding ─┐
-  github-push   │   [interceptors: github, cel]   ├─ build-template ── PipelineRun ── Pipeline build-and-deploy
+  github-push   │   [github: only if …, cel: …]   ├─ build-template ── PipelineRun ── Pipeline build-and-deploy
                 │                                 │
                 └─ Trigger scan ─── push-binding ─┴─ scan-template ─── PipelineRun ── Pipeline security-scan
 ```
@@ -725,8 +725,26 @@ how an event's values travel (sketch shows headers only):
 - Triggers from `spec.triggers`, `triggerGroups` and `kind: Trigger` resources selected via
   `spec.resources`; inline and referenced bindings/templates both shown (a shared ref is one node
   with several incoming edges).
+- A Trigger (and a triggerGroup) lists one line per interceptor, saying when it lets the event
+  through (`Interceptors.line`, from the core interceptors' code in tektoncd-triggers `pkg/interceptors`):
+  - cel: its `filter` (`cel/cel.go` 160-169);
+  - github, gitlab, bitbucket: the `eventTypes` (checked against `X-Github-Event`, `X-Gitlab-Event`,
+    `X-Event-Key`) and the secret a signature or token is checked with; github also its OWNERS check;
+  - slack: the payload fields it requires;
+  - any other interceptor (a custom or namespaced one, a webhook): "only if it accepts the event", since
+    the sink stops on any response that does not say continue (`pkg/sink/sink.go` 421-425, 578-580).
+
+  A core interceptor with nothing to check shows only its name. A Trigger's `serviceAccountName` adds
+  "runs as …": the sink creates the resources with it (`sink.go` 450, 597-610). A long line is cut
+  with "…" in the node; the info panel shows it whole.
 - Param ports, data edges port to port, as Triggers and Pipelines pass values:
-  - a binding has one out-port per param, showing what it takes from the event (`= $(body.after)`);
+  - a Trigger has one out-port per event field its bindings read: `body.…`, `header.…`, `extensions.…`,
+    `context.eventID`, the parts of the event (`pkg/template/event.go` 80-86), found as
+    `findTektonExpressions` finds them, header names made canonical (`pkg/template/jsonpath.go` 174-209).
+    Each feeds the binding params that read it. The `extensions` its own core interceptors add
+    (CEL overlays, GitHub `changed_files`, Slack fields) get a port too, unused when no binding reads it;
+  - a binding param is one row with a port on both sides, showing what it takes from the event
+    (`= $(body.after)`);
   - a TriggerTemplate param is one row with a port on both sides. A binding param feeds the template
     param of the same name (`resolveBindingsToParams`, tektoncd-triggers `pkg/template/resource.go`
     75-114, merges all bindings' params; `applyEventValuesToParams`, `pkg/template/event.go` 111-160,
@@ -862,6 +880,7 @@ Rule severities: native inspection profile (no custom UI).
 | Topic | Decision |
 |---|---|
 | Graph placement | Editor tab, not a side tool window: too narrow for wide pipelines |
+| Trigger node contents | What each interceptor checks replaces the plain "interceptor x" lines; the event fields the bindings read are the Trigger's out-ports, so binding params became pass-through rows (an edge comes in, the value goes on). Extensions are not checked against what interceptors add: a custom interceptor can add anything |
 | Tekton parity | Every lint rule and all graph drawing logic follow Tekton's source code (validation in `pkg/apis/pipeline/v1/*_validation.go`, run-time behaviour in `pkg/reconciler/`, variables in `pkg/substitution/`), checked against it, never guessed. Rules Tekton enforces are errors. Deviations: param and result name format is a warning, though Tekton rejects it |
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |

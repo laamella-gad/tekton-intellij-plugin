@@ -3,10 +3,10 @@ package com.laamella.tekton.analysis
 import com.laamella.tekton.model.*
 
 /**
- * A node of the EventListener view (design §8.4): a header with a few text [lines] (interceptors,
- * selectors), then param ports. [column] is fixed by its kind. [issues] are the lint findings located
- * in the YAML this node stands for. A [passThrough] node (a TriggerTemplate) shows each param as one
- * row with a port on both sides: [inputs] and [outputs] are the same params.
+ * A node of the EventListener view (design §8.4): a header with a few text [lines] (what interceptors
+ * check, selectors, the service account), then param ports. [column] is fixed by its kind. [issues] are
+ * the lint findings located in the YAML this node stands for. A [passThrough] node (a binding, template
+ * or run) shows each param as one row with a port on both sides: [inputs] and [outputs] are the same params.
  */
 data class ElementNode(
     override val id: String,
@@ -48,6 +48,10 @@ data class ElementNode(
  *
  * Header edges show which element uses which; data edges between param ports show how a value
  * travels, as Triggers and Pipelines pass it (tektoncd-triggers):
+ * - trigger → binding param: a Trigger's output ports are the event fields its bindings read
+ *   (`$(body.x)`, `$(header.x)`, `$(extensions.x)`, `$(context.eventID)`: the event of pkg/template/event.go
+ *   80-86, found as `findTektonExpressions` does, jsonpath.go:174-209), and the `extensions` its own core
+ *   interceptors add ([Interceptors.extensions]); one that no binding reads is unused.
  * - binding → template param of the same name: `resolveBindingsToParams` (pkg/template/resource.go
  *   75-114) merges all bindings' params into one list; `applyEventValuesToParams` (pkg/template/event.go
  *   111-160) takes the template params' defaults and overwrites them by name.
@@ -99,7 +103,9 @@ object TriggerGraphBuilder {
         fun valuePorts(params: List<ParamValue>) = params.map { Port(it.name, null, PortState.BOUND, it.value.display(), it.value.display(), it.nameSource) }
         fun key(r: TektonResource) = "${r.kind}:${r.source.file}#${r.name}"
         fun selects(labels: Map<String, String>, match: Map<String, String>) = match.all { (k, v) -> labels[k] == v }
-        fun interceptorLines(list: List<Interceptor>) = list.map { "interceptor " + it.label + (it.name?.let { n -> " ($n)" } ?: "") }
+        fun interceptorLines(list: List<Interceptor>) = list.map(Interceptors::line)
+        // The sink creates the resources with the trigger's own service account, if it names one (pkg/sink/sink.go:450, 597-610).
+        fun triggerLines(ts: TriggerSpec) = interceptorLines(ts.interceptors) + listOfNotNull(ts.serviceAccountName?.let { "runs as $it" })
 
         fun paramsOf(r: TektonResource?): List<ParamSpec>? = when (r) {
             is Pipeline -> r.params
@@ -188,17 +194,28 @@ object TriggerGraphBuilder {
             val inline = ts.bindings.filter { it.ref == null }
             val bindingIds = ArrayList<String>()
             if (inline.isNotEmpty()) {
+                val ports = inline.map { Port(it.name ?: "?", null, PortState.BOUND, it.value ?: "", it.value, it.source) }
                 bindingIds += node("$id/bindings", "bindings", "(inline bindings)", BINDING, inline.first().source,
-                    span = inline.map { it.source },
-                    outputs = inline.map { Port(it.name ?: "?", null, PortState.BOUND, it.value ?: "", it.value, it.source) })
+                    span = inline.map { it.source }, inputs = ports, outputs = ports, passThrough = true)
             }
             ts.bindings.filter { it.ref != null }.forEach { b ->
                 val kind = b.kind ?: "TriggerBinding"
                 val r = resolver.resolve(Ref.Local(b.ref!!, kind, b.refSource), false) as? TriggerBinding
+                val ports = valuePorts(r?.params ?: emptyList())
                 bindingIds += node(r?.let { key(it) } ?: "$kind?${b.ref}", kind, b.ref, BINDING, r?.nameSource ?: b.refSource,
-                    resolved = r, unresolved = r == null, span = listOf(b.source, r?.source), outputs = valuePorts(r?.params ?: emptyList()))
+                    resolved = r, unresolved = r == null, span = listOf(b.source, r?.source), inputs = ports, outputs = ports, passThrough = true)
             }
             bindingIds.forEach { edge(id, it) }
+            // The event fields the bindings read, then the extensions the trigger's interceptors add that none reads.
+            val fields = LinkedHashMap<String, Port>()
+            for (b in bindingIds) for (p in nodes[b]!!.inputs) for (f in eventFields(p.expression ?: continue)) {
+                fields.getOrPut(f) { Port(f, null, PortState.BOUND, null, "\$($f)", p.source) }
+                data(id, f, b, p.name, p.expression)
+            }
+            for (k in ts.interceptors.flatMap(Interceptors::extensions)) {
+                fields.getOrPut("extensions.$k") { Port("extensions.$k", null, PortState.UNUSED, null, "\$(extensions.$k)", null) }
+            }
+            nodes[id] = nodes[id]!!.copy(outputs = fields.values.toList())
             template(bindingIds.ifEmpty { listOf(id) }, ts.template, id)
         }
 
@@ -212,19 +229,19 @@ object TriggerGraphBuilder {
                 }
                 val id = key(r)
                 val fresh = id !in nodes
-                edge(from, node(id, "Trigger", r.name, TRIGGER, r.nameSource, interceptorLines(r.spec.interceptors), r, false, listOf(ts.source, r.source)))
+                edge(from, node(id, "Trigger", r.name, TRIGGER, r.nameSource, triggerLines(r.spec), r, false, listOf(ts.source, r.source)))
                 if (fresh) body(id, r.spec)
                 return
             }
             val id = "${key(el)}/trigger$index"
-            edge(from, node(id, "Trigger", ts.name ?: "trigger ${index + 1}", TRIGGER, ts.nameSource, interceptorLines(ts.interceptors), span = listOf(ts.source)))
+            edge(from, node(id, "Trigger", ts.name ?: "trigger ${index + 1}", TRIGGER, ts.nameSource, triggerLines(ts), span = listOf(ts.source)))
             body(id, ts)
         }
 
         fun resourceTrigger(from: String?, t: Trigger) {
             val id = key(t)
             val fresh = id !in nodes
-            node(id, "Trigger", t.name, TRIGGER, t.nameSource, interceptorLines(t.spec.interceptors), t, false, listOf(t.source))
+            node(id, "Trigger", t.name, TRIGGER, t.nameSource, triggerLines(t.spec), t, false, listOf(t.source))
             from?.let { edge(it, id) }
             if (fresh) body(id, t.spec)
         }
@@ -262,8 +279,9 @@ object TriggerGraphBuilder {
                     el.triggers.forEachIndexed { i, ts -> if (ts.triggerRef == null && uses(ts)) trigger(listener(el), el, ts, i) }
                 }
                 // Unused, or its users resolve the name to another binding of the same name.
+                val ports = valuePorts(root.params)
                 node(key(root), root.kind, root.name, BINDING, root.nameSource, resolved = root, span = listOf(root.source),
-                    outputs = valuePorts(root.params))
+                    inputs = ports, outputs = ports, passThrough = true)
             }
             else -> {}
         }
@@ -279,7 +297,6 @@ object TriggerGraphBuilder {
         fun fromEdges(id: String, p: Port): String? =
             incoming[id to p.name]?.map { raw[it.from.node to it.from.port!!] }?.distinct()?.singleOrNull()
         val filled = HashMap<String, List<Port>>()
-        val filledOut = HashMap<String, List<Port>>()
         val dataOut = edges.filter { it.kind == EdgeKind.DATA && it.from.port != null }.map { it.from.node to it.from.port!! }.toSet()
         // A param the next node does not declare: Triggers keeps a binding's extra params (event.go 119-160) but only
         // replaces what the template names; Pipelines ignores a run's extra params ("Extra Parameters are allowed",
@@ -296,8 +313,7 @@ object TriggerGraphBuilder {
                 // A binding value is used as written, except for its `$(...)` event expressions (event.go 129-147).
                 BINDING -> {
                     n.outputs.forEach { p -> p.expression?.let { raw[n.id to p.name] = it } }
-                    filledOut[n.id] = undeclared(n, n.outputs, TEMPLATE)
-                    continue
+                    undeclared(n, n.outputs, TEMPLATE)
                 }
                 // Binding values by name over the defaults (event.go 111-160); `p.expression` is the default.
                 TEMPLATE, TARGET -> if (n.id == standalone) n.inputs.onEach { p -> p.expression?.let { raw[n.id to p.name] = it } }
@@ -333,7 +349,7 @@ object TriggerGraphBuilder {
         val out = nodes.values.map { n ->
             val inputs = filled[n.id] ?: n.inputs
             n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
-                outputs = if (n.passThrough) inputs.map(::passedOn) else filledOut[n.id] ?: n.outputs)
+                outputs = if (n.passThrough) inputs.map(::passedOn) else n.outputs)
         }
         return PipelineGraph(root, out, edges.toList())
     }
@@ -343,4 +359,39 @@ object TriggerGraphBuilder {
      * puts the binding values over the defaults), so that output is bound. Other states stay as they are.
      */
     private fun passedOn(p: Port): Port = if (p.state == PortState.DEFAULTED) p.copy(state = PortState.BOUND) else p
+
+    private val EVENT_ROOTS = setOf("header", "body", "extensions", "context")
+
+    /**
+     * The event fields [value] reads, as `findTektonExpressions` finds them (tektoncd-triggers
+     * pkg/template/jsonpath.go:174-209): each `$(` up to its first unbalanced `)`, a header name made
+     * canonical. Only expressions on the event's parts (pkg/template/event.go:80-86) count.
+     */
+    fun eventFields(value: String): List<String> {
+        val out = ArrayList<String>()
+        for (e in value.split("$(").drop(1)) {
+            var depth = 0
+            for ((i, ch) in e.withIndex()) {
+                if (ch == '(') depth++
+                if (ch != ')' || --depth >= 0) continue
+                var raw = e.substring(0, i)
+                if (raw.startsWith("header.")) raw = "header." + canonicalHeader(raw.removePrefix("header."))
+                if (raw.substringBefore('.').substringBefore('[') in EVENT_ROOTS && raw !in out) out += raw
+                break
+            }
+        }
+        return out
+    }
+
+    /** Go's `textproto.CanonicalMIMEHeaderKey`: unchanged if not a valid token, else `X-Github-Event` style. */
+    private fun canonicalHeader(s: String): String {
+        if (s.any { !(it.isLetterOrDigit() && it.code < 128) && it !in "!#$%&'*+-.^_`|~" }) return s
+        val b = StringBuilder()
+        var upper = true
+        for (c in s) {
+            b.append(if (upper) c.uppercaseChar() else c.lowercaseChar())
+            upper = c == '-'
+        }
+        return b.toString()
+    }
 }

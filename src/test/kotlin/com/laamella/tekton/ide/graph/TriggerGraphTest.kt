@@ -163,9 +163,74 @@ class TriggerGraphTest : BasePlatformTestCase() {
         // push-binding is shared by the inline trigger and the selected Trigger resource: one node.
         assertEquals(listOf("build", "scan", "team-a"), g.next("github-push"))
         assertEquals(listOf("labelled"), g.next("team-a"))
-        assertEquals(2, g.edges.count { it.to.node == g.el("push-binding").id })
-        assertEquals(listOf("interceptor github", "interceptor cel"), g.el("build").lines)
+        assertEquals(2, g.edges.count { it.kind == EdgeKind.TRIGGER && it.to.node == g.el("push-binding").id })
+        // Core interceptors without params let every event through.
+        assertEquals(listOf("github", "cel"), g.el("build").lines)
         assertEquals("Pipeline", g.el("build-and-deploy").resolved?.kind)
+    }
+
+    /** A trigger shows what its interceptors check, its service account, and the event fields its bindings read. */
+    fun testTriggerShowsChecksAccountAndEventFields() {
+        val f = myFixture.configureByText("checks.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: EventListener
+            metadata:
+              name: el
+            spec:
+              triggers:
+                - name: t
+                  serviceAccountName: deployer
+                  interceptors:
+                    - ref: {name: github}
+                      params:
+                        - name: eventTypes
+                          value: [push, pull_request]
+                        - name: secretRef
+                          value: {secretName: gh, secretKey: token}
+                        - name: addChangedFiles
+                          value: {enabled: true}
+                    - name: main only
+                      ref: {name: cel}
+                      params:
+                        - name: filter
+                          value: body.ref == 'refs/heads/main'
+                        - name: overlays
+                          value:
+                            - key: short_sha
+                              expression: body.after.truncate(7)
+                    - ref: {name: cel, kind: NamespacedInterceptor}
+                    - cel:
+                        filter: "true"
+                  bindings:
+                    - name: event
+                      value: $(header.x-github-event)
+                    - name: id
+                      value: $(context.eventID)-$(body.after)
+                    - name: files
+                      value: $(extensions.changed_files)
+                    - name: plain
+                      value: main
+        """.trimIndent()) as YAMLFile
+        val el = PsiLoader.load(f).map { it.resource }.filterIsInstance<EventListener>().single()
+        val g = TektonModel.triggerGraph(project, el, f)
+        val t = g.el("t")
+        assertEquals(listOf(
+            "github: only if event is push or pull_request and signed with secret gh",
+            "cel (main only): only if body.ref == 'refs/heads/main'",
+            "cel: only if it accepts the event",
+            "cel: only if true",
+            "runs as deployer",
+        ), t.lines)
+        // Header names as Triggers makes them canonical; extensions no binding reads are unused.
+        assertEquals(listOf(
+            "header.X-Github-Event" to PortState.BOUND, "context.eventID" to PortState.BOUND, "body.after" to PortState.BOUND,
+            "extensions.changed_files" to PortState.BOUND, "extensions.short_sha" to PortState.UNUSED,
+        ), t.outputs.map { it.name to it.state })
+        val bindings = g.el("(inline bindings)")
+        assertTrue(bindings.passThrough)
+        assertEquals(bindings.inputs, bindings.outputs)
+        assertEquals(listOf("header.X-Github-Event" to "event", "context.eventID" to "id", "body.after" to "id", "extensions.changed_files" to "files"),
+            g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == t.id }.map { it.from.port to it.to.port })
     }
 
     fun testParamsFlowThroughPorts() {

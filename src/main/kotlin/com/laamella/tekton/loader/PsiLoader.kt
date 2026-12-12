@@ -147,13 +147,32 @@ object PsiLoader {
                 source = src(m),
                 nameSource = keySrc(m, "name") ?: src(m),
                 triggerRef = m.str("triggerRef")?.let { Ref.Local(it, "Trigger", keySrc(m, "triggerRef") ?: src(m)) },
+                serviceAccountName = m.str("serviceAccountName"),
             )
         }
 
         fun interceptors(s: YAMLSequence?): List<Interceptor> = s.maps().map { m ->
-            val label = m.map("ref")?.str("name") ?: if (m.getKeyValueByKey("webhook") != null) "webhook" else "?"
+            val ref = m.map("ref")
+            // v1alpha1 also takes `cel:`, `github:`, ... in place of a ref with params (tektoncd-triggers
+            // pkg/apis/triggers/v1alpha1/trigger_types.go:104-107).
+            val own = (listOf("cel", "github", "gitlab", "bitbucket").takeIf { ref == null } ?: emptyList()).plus("webhook")
+                .firstOrNull { m.getKeyValueByKey(it) != null }
+            val label = ref?.str("name") ?: own ?: "?"
+            @Suppress("UNCHECKED_CAST")
+            val params = if (ref != null) m.seq("params").maps().associate { (it.str("name") ?: "") to plain(it.getKeyValueByKey("value")?.value) }
+            else own?.let { plain(m.getKeyValueByKey(it)?.value) as? Map<String, Any?> } ?: emptyMap()
+            // An empty kind means ClusterInterceptor (v1beta1/trigger_types.go:129-131).
+            val kind = ref?.str("kind")
             // The display name does not change what the interceptor does.
-            Interceptor(label, m.str("name"), src(m), canon(m, skip = "name"))
+            Interceptor(label, m.str("name"), src(m), canon(m, skip = "name"), params, kind.isNullOrEmpty() || kind == "ClusterInterceptor")
+        }
+
+        /** [v] as a String, List or Map. */
+        fun plain(v: YAMLValue?): Any? = when (v) {
+            is YAMLScalar -> v.textValue
+            is YAMLSequence -> v.items.map { plain(it.value) }
+            is YAMLMapping -> v.keyValues.associate { it.keyText to plain(it.value) }
+            else -> null
         }
 
         fun strings(m: YAMLMapping?): Map<String, String> = m?.keyValues

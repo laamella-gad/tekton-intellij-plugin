@@ -348,8 +348,17 @@ data class BindingEntry(
 /** A trigger's `template`: by [ref], or an inline [spec]. */
 data class TemplateEntry(val ref: String?, val spec: TriggerTemplate?, val source: SourceRef, val refSource: SourceRef = source)
 
-/** An interceptor: [label] is its `ref.name` (cel, github, ...) or "webhook"; [canon] as for [BindingEntry]. */
-data class Interceptor(val label: String, val name: String?, val source: SourceRef, val canon: String)
+/**
+ * An interceptor: [label] is its `ref.name` (cel, github, ...), "webhook", or the key of a v1alpha1
+ * interceptor (`cel:`, `github:`, ...); [canon] as for [BindingEntry]. [params] are its `params` by
+ * name (for a v1alpha1 or webhook interceptor: the fields under its key) as plain values: a String,
+ * a List or a Map. [clusterScoped] is false for a `ref.kind: NamespacedInterceptor`.
+ */
+data class Interceptor(
+    val label: String, val name: String?, val source: SourceRef, val canon: String,
+    val params: Map<String, Any?> = emptyMap(),
+    val clusterScoped: Boolean = true,
+)
 
 /**
  * A trigger spec: inside a Trigger resource, or one entry of an EventListener's `triggers`.
@@ -363,6 +372,8 @@ data class TriggerSpec(
     val source: SourceRef,
     val nameSource: SourceRef = source,
     val triggerRef: Ref.Local? = null,
+    /** `serviceAccountName`: the account the sink creates this trigger's resources with. */
+    val serviceAccountName: String? = null,
 )
 
 data class Trigger(

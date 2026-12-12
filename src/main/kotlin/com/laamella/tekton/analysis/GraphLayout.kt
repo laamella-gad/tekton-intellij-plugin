@@ -21,6 +21,8 @@ data class Metrics(
     val minNodeWidth: Int = 150,
     val portPad: Int = 12,
     val literalMax: Int = 24,
+    /** Header text lines wider than this many characters do not widen the node; the painter cuts them with "…". */
+    val lineMax: Int = 48,
     val dummyHeight: Int = 14,
 )
 
@@ -320,7 +322,7 @@ object GraphLayouter {
         val sub = subtitle(n)
         var w = maxOf(m.minNodeWidth, measure.width(boxTitle(n), true) + 56, measure.width(sub, false) + 40)
         if (opts.collapse) return w to m.header
-        n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
+        n.lines.forEach { w = maxOf(w, measure.width(if (it.length > m.lineMax) it.take(m.lineMax - 1) + "…" else it, false) + 2 * m.portPad) }
         val ins = n.inputs
         val outs = n.outputs
         for (i in 0 until maxOf(ins.size, outs.size)) {

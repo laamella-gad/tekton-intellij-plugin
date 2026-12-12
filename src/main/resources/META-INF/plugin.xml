@@ -6,7 +6,7 @@
         Visualizes Tekton Pipelines as a data-flow graph and shows problems in Tekton YAML.
         <ul>
             <li>Pipeline YAML opens in a split editor (text, text + graph, or graph), and each pipeline can open in its own graph tab: tasks, run order, parameter and result flow, when-guards and workspaces.</li>
-            <li>An EventListener opens in a split editor or a graph tab showing what each event starts: trigger groups, triggers, bindings, templates, the runs they create and the pipelines those run, with problems marked. Triggers, TriggerTemplates and (Cluster)TriggerBindings open the same view starting at themselves; a binding shows every trigger that uses it.</li>
+            <li>An EventListener opens in a split editor or a graph tab showing what each event starts: trigger groups, triggers, bindings, templates, the runs they create and the pipelines those run, with problems marked. Each trigger says what its interceptors check, which service account it runs as and which event fields its bindings read. Triggers, TriggerTemplates and (Cluster)TriggerBindings open the same view starting at themselves; a binding shows every trigger that uses it.</li>
             <li>A Task, ClusterTask or StepAction lists where it is used (pipeline tasks, TaskRuns, steps) from its gutter icon, and jumps to the YAML or to the task in the pipeline graph.</li>
             <li>Click a port to trace where a value comes from and where it goes; double-click navigates to the YAML.</li>
             <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
