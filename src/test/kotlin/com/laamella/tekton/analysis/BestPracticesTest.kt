@@ -313,4 +313,21 @@ class BestPracticesTest : BasePlatformTestCase() {
         """)
         assertEquals(listOf("Param 'x' has no description", "Pipeline has no description"), fs.of("TKN-B009").sorted())
     }
+
+    /** Task-wide findings of a TaskRun's taskSpec go on the TaskRun's name, not over the whole spec. */
+    fun testTaskRunSpecFindingsOnName() {
+        val yaml = """
+            apiVersion: tekton.dev/v1
+            kind: TaskRun
+            metadata:
+              name: run-it
+            spec:
+              taskSpec:
+                steps:
+                  - name: a
+                    image: alpine
+        """.trimIndent()
+        val f = lint(yaml).single { it.ruleId == "TKN-B003" }
+        assertEquals("run-it", yaml.substring(f.source.startOffset, f.source.endOffset))
+    }
 }
