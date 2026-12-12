@@ -66,7 +66,7 @@ class DerivedValuesTest : BasePlatformTestCase() {
 
     private fun indent(s: String, n: Int) = s.lines().joinToString("\n") { " ".repeat(n) + it }
 
-    private fun ports(kind: String): Map<String, Pair<String?, Boolean>> {
+    private fun graph(kind: String): PipelineGraph {
         val f = myFixture.configureByText("p.yaml", """
             |apiVersion: tekton.dev/v1
             |kind: Pipeline
@@ -87,8 +87,17 @@ class DerivedValuesTest : BasePlatformTestCase() {
             |${indent(spec, 4)}
             |""".trimMargin()) as YAMLFile
         val r = PsiLoader.load(f).map { it.resource }.first { it.kind == kind }
-        val g = TektonModel.graph(project, TektonModel.pipelineOf(project, r, f)!!, f)
-        return (g.node("use") as TaskNode).inputs.associate { it.name to (it.literal to it.derived) }
+        return TektonModel.graph(project, TektonModel.pipelineOf(project, r, f)!!, f)
+    }
+
+    private fun ports(kind: String): Map<String, Pair<String?, Boolean>> =
+        (graph(kind).node("use") as TaskNode).inputs.associate { it.name to (it.literal to it.derived) }
+
+    fun testFilledInValuesArriveWithAnArrow() {
+        val layout = GraphLayouter.layout(graph("Pipeline"), ViewOptions(), { t, _ -> t.length * 7 })
+        val values = layout.nodes.first { it.node.id == "use" }.ports.associate { it.port.name to it.value }
+        assertEquals("← docker.io/app", values["img"])
+        assertEquals("= plain", values["lit"])
     }
 
     fun testPipelineParamsAreFilledIn() {

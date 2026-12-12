@@ -444,8 +444,6 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             p.value?.let { v ->
                 g.color = Colors.secondary
                 val vx = x + fm.stringWidth(label) + fm.stringWidth(" ")
-                // italic: filled in from pipeline params, not written in the task
-                if (p.port.derived) g.font = baseFont.asItalic()
                 drawClipped(g, v, vx, baseline, b.x + b.w - m.portPad)
             }
         } else {

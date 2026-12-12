@@ -312,7 +312,8 @@ object GraphLayouter {
         if (!opts.literals) return null
         val v = (p.literal ?: return null).ifEmpty { "\"\"" }
         val t = if (v.length > m.literalMax) v.take(m.literalMax - 1) + "…" else v
-        return "= $t"
+        // "=" for a value written in the task, "←" for one filled in from the pipeline params
+        return (if (p.derived) "← " else "= ") + t
     }
 
     /** Pipeline params show the value they start with: the default, or what the PipelineRun passes. */
