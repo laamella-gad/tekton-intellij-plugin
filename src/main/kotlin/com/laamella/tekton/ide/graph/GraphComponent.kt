@@ -323,7 +323,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         g.color = when {
             hasError -> Colors.error
             hasWarning -> Colors.warning
-            selected -> Colors.data
+            // Selection keeps the border's colour family and only darkens and thickens it, like a problem border.
+            selected -> Colors.foreground
             else -> Colors.border
         }
         val width = if (selected) Colors.STRUCTURE + 1f else Colors.STRUCTURE
