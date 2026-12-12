@@ -24,6 +24,21 @@ object TektonModel {
      * Among resources sharing a name, [Versions.pick] decides.
      */
     fun resolver(project: Project, context: PsiFile?): TaskResolver {
+        val lookup = lookup(project, context)
+        val sources = TektonSources.getInstance(project)
+        return object : TaskResolver {
+            override fun resolve(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).resource
+            override fun whyNot(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).why
+            override fun alsoIn(ref: Ref, wantPipeline: Boolean, found: TektonResource) =
+                sources.alsoIn(ref, wantPipeline, found.source.file).map { it.toString() }
+        }
+    }
+
+    /**
+     * Looks refs up as [resolver] does, but gives the resource and the reason there is none from one
+     * lookup, so a scan or fetch finishing in between cannot make them disagree. Read action required.
+     */
+    fun lookup(project: Project, context: PsiFile?): (Ref, Boolean) -> TektonSources.Lookup {
         val local = (context as? YAMLFile)?.let { f -> TaskResolver.of(PsiLoader.load(f).map { it.resource }) } ?: TaskResolver.NONE
         val sources = TektonSources.getInstance(project)
         fun inProject(ref: Ref.Local, wantPipeline: Boolean) = local.resolve(ref, wantPipeline) ?: Versions.pick(
@@ -35,12 +50,7 @@ object TektonModel {
             is Ref.Local -> inProject(ref, wantPipeline)?.let { TektonSources.Lookup(it, null) } ?: sources.resolveLocal(ref, wantPipeline)
             is Ref.Resolver -> sources.resolveRemote(ref, wantPipeline)
         }
-        return object : TaskResolver {
-            override fun resolve(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).resource
-            override fun whyNot(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).why
-            override fun alsoIn(ref: Ref, wantPipeline: Boolean, found: TektonResource) =
-                sources.alsoIn(ref, wantPipeline, found.source.file).map { it.toString() }
-        }
+        return ::lookup
     }
 
     /** The pipeline shown for a selectable resource: the Pipeline itself, or the one behind a PipelineRun. */

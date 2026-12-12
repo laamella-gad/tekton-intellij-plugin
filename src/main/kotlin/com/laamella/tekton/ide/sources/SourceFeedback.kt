@@ -65,9 +65,9 @@ class SourceFeedback(private val project: Project) : Disposable {
         ReadAction.nonBlocking<List<Pair<Followed, Outcome>>> {
             followed.map { f ->
                 val psi = f.fileUrl?.let { VirtualFileManager.getInstance().findFileByUrl(it) }?.let { PsiManager.getInstance(project).findFile(it) }
-                val resolver = TektonModel.resolver(project, psi)
-                val found = resolver.resolve(f.ref, f.wantPipeline)
-                f to Outcome(found, if (found == null) resolver.whyNot(f.ref, f.wantPipeline) else null)
+                // One lookup: a scan finishing between resolve() and whyNot() would read as "not found".
+                val l = TektonModel.lookup(project, psi)(f.ref, f.wantPipeline)
+                f to Outcome(l.resource, if (l.resource == null) l.why else null)
             }
         }.inSmartMode(project).expireWith(this)
             .finishOnUiThread(ModalityState.nonModal()) { results ->

@@ -266,10 +266,11 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val hi = r.edges.any { it in hiEdges }
         val (color, stroke) = when (r.kind) {
             EdgeKind.DATA, EdgeKind.PIPELINE_PARAM, EdgeKind.PIPELINE_RESULT -> Colors.data to BasicStroke(1.6f)
-            EdgeKind.RUN_AFTER -> Colors.runAfter to BasicStroke(1.3f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(5f, 4f), 0f)
             EdgeKind.WHEN -> Colors.whenColor to BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(0.5f, 4f), 0f)
             EdgeKind.WORKSPACE -> Colors.workspace to BasicStroke(1.3f)
-            EdgeKind.TRIGGER -> Colors.data to BasicStroke(1.5f)
+            // Node to node (task order, which element uses which): the backbone of every view, stronger than the
+            // param and workspace edges between rows.
+            EdgeKind.RUN_AFTER, EdgeKind.TRIGGER -> Colors.nodeEdge to BasicStroke(2.5f)
         }
         g.color = if (sel && !hi) Colors.dim(color) else color
         g.stroke = if (sel && hi) BasicStroke(stroke.lineWidth + 1f, stroke.endCap, stroke.lineJoin, stroke.miterLimit, stroke.dashArray, 0f) else stroke
@@ -284,13 +285,14 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
                 b.x.toDouble(), b.y.toDouble()), true)
         }
         g.draw(path)
-        // Arrow head at the end.
+        // Arrow head at the end, larger for thick edges.
         val end = pts.last()
+        val size = if (stroke.lineWidth > 2f) 1.5 else 1.0
         g.stroke = BasicStroke(1f)
         val head = Path2D.Double()
         head.moveTo(end.x.toDouble(), end.y.toDouble())
-        head.lineTo(end.x - 7.0, end.y - 4.0)
-        head.lineTo(end.x - 7.0, end.y + 4.0)
+        head.lineTo(end.x - 7.0 * size, end.y - 4.0 * size)
+        head.lineTo(end.x - 7.0 * size, end.y + 4.0 * size)
         head.closePath()
         g.fill(head)
         if (r.edges.size > 1) {
@@ -704,6 +706,8 @@ object Colors {
     val secondary = JBColor.namedColor("Label.infoForeground", JBColor(0x6C707E, 0x9DA0A8))
     val data = key("data", 0x3574F0, 0x548AF7)
     val runAfter = key("runAfter", 0x8C8F99, 0x868A91)
+    /** Node-to-node edges in every view: task order, which element uses which. */
+    val nodeEdge = key("nodeEdge", 0x2B2D30, 0xCED0D6)
     val whenColor = key("when", 0xC77D1A, 0xE0A052)
     val workspace = key("workspace", 0x208A70, 0x4FB3A0)
     val error = key("error", 0xE55765, 0xF75464)

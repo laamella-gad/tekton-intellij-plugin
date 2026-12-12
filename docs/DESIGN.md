@@ -526,7 +526,7 @@ from task t's header; the aggregate `$(tasks.status)` draws one from every non-f
 │ │       registry ●├─┐ └─────────────────────┘ │ ○DOCKERFILE  (default)     │                       │
 │ └─────────────────┘ └────────────────────────┘ └───────────────────────────┘                       │
 │                                                                                                   │
-│   edges: ──▶ data (result/param → param)   ┄┄▶ runAfter only   ··▶ when                          │
+│   edges: ──▶ data (result/param → param)   ━━▶ runAfter only   ··▶ when                          │
 │   ports: ● bound   ○ defaulted   ◌ missing required (red)   ⊗ unknown (red)   ◐ unused result     │
 └───────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -565,6 +565,8 @@ never switched on automatically, whatever the pipeline size.
 - Custom task: only the params passed; no results.
 - Matrix params: marked `[ ]` (fan-out).
 - `when` expressions and pure `runAfter`: header-to-header edges (no ports).
+- Node-to-node edges in every view (`runAfter` here, `EdgeKind.TRIGGER` in §8.4) share one style:
+  thick, solid, dark (`TektonGraph.nodeEdge`), so the structure reads before the param edges.
 - Port state shows issues directly: missing required param, unknown param, unused result.
 
 **Layout** (simple Sugiyama-style, all in-house):
