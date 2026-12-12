@@ -75,7 +75,7 @@ class TektonGraphPanel(
     private val follow: VirtualFile? = null,
 ) : SimpleToolWindowPanel(false, true), Disposable {
     /** The shown Pipeline or PipelineRun; null while a followed file has none. */
-    var target: GraphTarget? = initial
+    @Volatile var target: GraphTarget? = initial
         private set
 
     private val graph = GraphComponent(project)
@@ -114,7 +114,7 @@ class TektonGraphPanel(
                     graphKey?.let { TektonViewSettings.getInstance(project).setOffsets(it, emptyMap()) }
                 }
                 override fun update(e: AnActionEvent) { e.presentation.isEnabled = graph.offsets.isNotEmpty() }
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun getActionUpdateThread() = ActionUpdateThread.BGT
             })
             addSeparator()
             add(toggle("Pipeline Params", "Show the pipeline params source node", AllIcons.Nodes.Parameter, { it.pipelineParams }) { o, v -> o.copy(pipelineParams = v) })
@@ -158,7 +158,7 @@ class TektonGraphPanel(
                 graph.setOptions(o)
                 TektonViewSettings.getInstance(project).options = o
             }
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun getActionUpdateThread() = ActionUpdateThread.BGT
         }
 
     // ------------------------------------------------------------------ loading

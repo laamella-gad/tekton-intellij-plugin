@@ -36,7 +36,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         private set
     var layout: GraphLayout? = null
         private set
-    var options = ViewOptions()
+    // Volatile: the toolbar reads these in update() on a background thread.
+    @Volatile var options = ViewOptions()
         private set
     var zoom = 1.0
         private set
@@ -47,7 +48,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     private var baseLayout: GraphLayout? = null
 
     /** Node moves made by dragging, by node id, in layout units. */
-    var offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()
+    @Volatile var offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()
         private set
 
     /** Called after the user dropped a dragged node, with all offsets of this graph. */

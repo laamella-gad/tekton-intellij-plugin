@@ -38,7 +38,7 @@ Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plug
   - Light services use `@Service`; fetch them with `project.service<T>()` at the call site and do not cache them in fields.
 - **Actions:**
   - An action that overrides `update()` must also override `getActionUpdateThread()`.
-  - Use `BGT` when `update()` reads only the event's data context; use `EDT` when it reads Swing or panel state (as the graph toolbar does).
+  - Use `BGT` when `update()` reads only the event's data context; use `EDT` only when it reads Swing component state. Reading an immutable value from a `@Volatile` field is fine on `BGT` (the graph toolbar does this; EDT there logged "8067 ms total to grab EDT").
   - Prefer `DumbAwareAction` and `DumbAwareToggleAction`; keep actions stateless apart from the captured panel.
 
 ## Look and feel
