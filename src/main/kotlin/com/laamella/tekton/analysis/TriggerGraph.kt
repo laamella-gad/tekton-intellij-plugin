@@ -285,8 +285,14 @@ object TriggerGraphBuilder {
         val out = nodes.values.map { n ->
             val inputs = filled[n.id] ?: n.inputs
             n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
-                outputs = if (n.passThrough) inputs else filledOut[n.id] ?: n.outputs)
+                outputs = if (n.passThrough) inputs.map(::passedOn) else filledOut[n.id] ?: n.outputs)
         }
         return PipelineGraph(el, out, edges.toList())
     }
+
+    /**
+     * A pass-through row's output: a defaulted param still passes its default on (event.go 111-160
+     * puts the binding values over the defaults), so that output is bound. Other states stay as they are.
+     */
+    private fun passedOn(p: Port): Port = if (p.state == PortState.DEFAULTED) p.copy(state = PortState.BOUND) else p
 }

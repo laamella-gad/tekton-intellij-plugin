@@ -303,6 +303,9 @@ class TriggerGraphTest : BasePlatformTestCase() {
             // Accepted by Triggers, only logged (sink.go 443-445): a warning, not an error.
             Triple("missing", PortState.NO_VALUE, null),
         ), tpl.inputs.map { Triple(it.name, it.state, it.literal) })
+        // The default is the value the template passes on (event.go 111-160): that output is bound.
+        assertEquals(listOf("bound" to PortState.BOUND, "defaulted" to PortState.BOUND, "missing" to PortState.NO_VALUE),
+            tpl.outputs.map { it.name to it.state })
         val run = g.el("run-$(tt.params.missing)").id
         // Two uses in param a's value link to that port; the use in the name links to the header.
         assertEquals(setOf("bound" to "a", "defaulted" to "a", "missing" to null),
