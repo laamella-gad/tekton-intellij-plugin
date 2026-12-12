@@ -528,7 +528,8 @@ never switched on automatically, whatever the pipeline size.
   *Pipeline workspaces* source node. Two writers on one workspace without ordering get the
   TKN-B006 badge on the edge.
 - *Literal values*: input ports show their literal / `$(context.*)` value inline (`= "main"`),
-  truncated.
+  truncated. Task titles from `displayName` are substituted whatever this toggle says: the title is
+  the name Tekton shows for the run.
 - *Collapse nodes*: hide ports, show headers only; data edges are merged into one edge per node
   pair (label shows the count). For large pipelines and an overview.
 
