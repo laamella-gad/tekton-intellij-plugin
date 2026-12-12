@@ -322,7 +322,7 @@ object GraphLayouter {
 
     private fun size(n: Node, opts: ViewOptions, measure: TextMeasure, m: Metrics): Pair<Int, Int> {
         val sub = subtitle(n)
-        var w = maxOf(m.minNodeWidth, measure.width(n.title, true) + 56, measure.width(sub, false) + 40)
+        var w = maxOf(m.minNodeWidth, measure.width(boxTitle(n), true) + 56, measure.width(sub, false) + 40)
         if (n is ElementNode) {
             n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
             return w to if (opts.collapse || n.lines.isEmpty()) m.header else m.header + n.lines.size * m.row + m.bottomPad
@@ -344,6 +344,15 @@ object GraphLayouter {
         val h = m.header + rows(n, opts) * m.row + (if (ws.isNotEmpty()) m.wsLabel + ws.size * m.row else 0) + m.bottomPad
         return w to h
     }
+
+    /**
+     * The title drawn in a box: references left in a task's displayName (run-time values such as results
+     * or context) are shortened to `$(…)`, since they can be long; the info panel shows them in full.
+     */
+    fun boxTitle(n: Node): String =
+        if (n is TaskNode && n.displayName != null) n.displayName.replace(REFERENCE) { "\$(…)" } else n.title
+
+    private val REFERENCE = Regex("""\$\([^()]*\)""")
 
     fun subtitle(n: Node): String = when (n) {
         is TaskNode -> (if (n.displayName != null) n.task.name + " " else "") + when {

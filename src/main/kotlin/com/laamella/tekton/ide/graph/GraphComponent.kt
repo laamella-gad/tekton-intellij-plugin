@@ -352,7 +352,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             else -> null
         }
         val titleRight = b.x + b.w - (if (badge != null) 26 else 10)
-        drawClipped(g, n.title, b.x + 26, b.y + 19, titleRight)
+        drawClipped(g, GraphLayouter.boxTitle(n), b.x + 26, b.y + 19, titleRight)
         val sub = GraphLayouter.subtitle(n)
         if (sub.isNotEmpty()) {
             g.font = smallFont

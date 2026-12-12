@@ -491,7 +491,7 @@ params replaced as `ApplyParameters` does (`apply.go` 89-129; run values as is, 
 recursively; a cycle or undefined reference fails the run, so nothing is replaced), but only when
 the task is not matrixed (`replaceVariablesInPipelineTasks` 553-569); then `params.x` replaced with
 the run's and the task's string params (`pipelinerunstate.go` `getDisplayName` 310-361). Context,
-result, status and matrix refs stay as written. The subtitle then starts with the task's name
+result, status and matrix refs stay, drawn as `$(…)` in the box since they can be long. The subtitle then starts with the task's name
 (`fetch → git-clone`); edges and ids use the name. The info panel shows the name, the displayName
 as written and the `matrix.include` names (one of which replaces the title per matching combination).
 Execution-status refs in finally tasks (`$(tasks.t.status)`, `$(tasks.t.reason)`) draw a data edge

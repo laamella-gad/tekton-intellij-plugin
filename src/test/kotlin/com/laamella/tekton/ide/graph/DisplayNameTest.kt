@@ -139,6 +139,10 @@ class DisplayNameTest : BasePlatformTestCase() {
         val a = g.node("a") as TaskNode
         assertEquals("a → t", GraphLayouter.subtitle(a))
         assertEquals("→ t", GraphLayouter.subtitle(g.node("c")!!))
+        // run-time references are shortened in the box, kept in full in the info panel
+        assertEquals("for docker.io in \$(…)", GraphLayouter.boxTitle(g.node("b")!!))
+        assertEquals("c", GraphLayouter.boxTitle(g.node("c")!!))
+        assertTrue(InfoText.of(g, Selection.OfNode("b")).contains("\$(context.pipelineRun.name)"))
         val info = InfoText.of(g, Selection.OfNode("a"))
         assertTrue(info, info.contains("<code>a</code>"))
         assertTrue(info, info.contains("push \$(params.image)"))
