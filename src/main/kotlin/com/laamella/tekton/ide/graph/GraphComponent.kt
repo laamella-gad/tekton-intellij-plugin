@@ -430,7 +430,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         g.color = when {
             bad -> Colors.error
             p.port.state == PortState.NO_VALUE -> Colors.warning
-            p.port.state == PortState.DEFAULTED || p.port.state == PortState.UNUSED -> Colors.secondary
+            // A defaulted param reads like a bound one; its hollow port and "= default" value show the difference.
+            p.port.state == PortState.UNUSED -> Colors.secondary
             else -> Colors.foreground
         }
         val baseline = p.rowTop + 15
