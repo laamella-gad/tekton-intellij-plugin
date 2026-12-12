@@ -266,11 +266,10 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val hi = r.edges.any { it in hiEdges }
         val (color, stroke) = when (r.kind) {
             EdgeKind.DATA, EdgeKind.PIPELINE_PARAM, EdgeKind.PIPELINE_RESULT -> Colors.data to BasicStroke(1.6f)
-            EdgeKind.WHEN -> Colors.whenColor to BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(0.5f, 4f), 0f)
             EdgeKind.WORKSPACE -> Colors.workspace to BasicStroke(1.3f)
-            // Node to node (task order, which element uses which): the backbone of every view, stronger than the
-            // param and workspace edges between rows.
-            EdgeKind.RUN_AFTER, EdgeKind.TRIGGER -> Colors.nodeEdge to BasicStroke(2.5f)
+            // Node to node (task order, `when` guards, which element uses which): the backbone of every view, as
+            // thick as the node borders and stronger than the param and workspace edges between rows.
+            EdgeKind.RUN_AFTER, EdgeKind.WHEN, EdgeKind.TRIGGER -> Colors.nodeEdge to BasicStroke(Colors.STRUCTURE)
         }
         g.color = if (sel && !hi) Colors.dim(color) else color
         g.stroke = if (sel && hi) BasicStroke(stroke.lineWidth + 1f, stroke.endCap, stroke.lineJoin, stroke.miterLimit, stroke.dashArray, 0f) else stroke
@@ -327,9 +326,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             selected -> Colors.data
             else -> Colors.border
         }
-        g.stroke = if (n.dashed)
-            BasicStroke(if (selected) 2.4f else 1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(5f, 3f), 0f)
-        else BasicStroke(if (selected) 2.4f else 1.4f)
+        val width = if (selected) Colors.STRUCTURE + 1f else Colors.STRUCTURE
+        g.stroke = if (n.dashed) BasicStroke(width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(7f, 4f), 0f)
+        else BasicStroke(width)
         g.draw(shape)
 
         // Header.
@@ -694,6 +693,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
  * use `TektonGraph.*` keys so a theme can override them, with light/dark fallbacks.
  */
 object Colors {
+    /** Line width of the graph's structure: node borders and node-to-node edges (layout units). */
+    const val STRUCTURE = 2.5f
+
     private fun key(name: String, light: Int, dark: Int) = JBColor.namedColor("TektonGraph.$name", JBColor(light, dark))
     private fun key(name: String, light: Color, dark: Color) = JBColor.namedColor("TektonGraph.$name", JBColor(light, dark))
 
@@ -708,7 +710,6 @@ object Colors {
     val runAfter = key("runAfter", 0x8C8F99, 0x868A91)
     /** Node-to-node edges in every view: task order, which element uses which. */
     val nodeEdge = key("nodeEdge", 0x2B2D30, 0xCED0D6)
-    val whenColor = key("when", 0xC77D1A, 0xE0A052)
     val workspace = key("workspace", 0x208A70, 0x4FB3A0)
     val error = key("error", 0xE55765, 0xF75464)
     val warning = key("warning", 0xC29A27, 0xD6AE44)
