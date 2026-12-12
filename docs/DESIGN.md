@@ -527,8 +527,8 @@ never switched on automatically, whatever the pipeline size.
 - *Workspaces*: workspace ports in a separate section at the bottom of each node, fed from a
   *Pipeline workspaces* source node. Two writers on one workspace without ordering get the
   TKN-B006 badge on the edge.
-- *Literal values*: input ports show their literal / `$(context.*)` value inline (`= "main"`),
-  truncated. A value with pipeline-param references shows in italic with those params filled in, as
+- *Literal values*: input ports show their literal value inline (`= "main"`), truncated; workspace
+  and context references in it are shortened to `$(…)`. A value with pipeline-param references shows in italic with those params filled in, as
   Tekton does before the run (`ParamReplacements`: `ApplyParameters`, `apply.go` 89-129, then
   `ParamValue.ApplyReplacements`, `param_types.go` 563-618, which also expands whole-array and
   whole-object refs); what is left (results, context, status) is shortened to `$(…)`

@@ -41,6 +41,8 @@ class DerivedValuesTest : BasePlatformTestCase() {
                 value: $(params.cfg[*])
               - name: lit
                 value: plain
+              - name: ws
+                value: $(workspaces.source.path)/Dockerfile
               - name: only-result
                 value: $(tasks.prev.results.x)
             taskSpec:
@@ -56,6 +58,7 @@ class DerivedValuesTest : BasePlatformTestCase() {
                   properties:
                     env: {}
                 - name: lit
+                - name: ws
                 - name: only-result
               steps:
                 - image: bash
@@ -96,6 +99,7 @@ class DerivedValuesTest : BasePlatformTestCase() {
             "all" to ("[v1, v2]" to true),
             "whole" to ("{env: dev}" to true),
             "lit" to ("plain" to false),
+            "ws" to ("\$(…)/Dockerfile" to false),
             "only-result" to (null to false),
         ), ports("Pipeline"))
     }

@@ -346,9 +346,12 @@ object GraphBuilder {
         return if (filled == v) null else ParamReplacements.shorten(filled.display())
     }
 
-    /** The value to show inline: the text if it contains no param/result reference, else null. */
+    /**
+     * The value to show inline: the text if it contains no param/result reference, else null. Other references
+     * (workspaces, context) are shortened to `$(…)`, since they can be long.
+     */
     private fun literalOf(v: Value): String? {
         val refs = v.strings().flatMap { VarRefs.find(it.text) }
-        return if (refs.any { it is VarRef.Param || it is VarRef.TaskResult }) null else v.display()
+        return if (refs.any { it is VarRef.Param || it is VarRef.TaskResult }) null else ParamReplacements.shorten(v.display())
     }
 }
