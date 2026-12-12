@@ -253,17 +253,20 @@ object GraphLayouter {
      * Reorders the connected result ports of each task to follow the order of the input ports
      * they feed, so two edges between the same pair of nodes do not cross just because the tasks
      * list them differently. Inputs keep their declared order (tasks order params for clarity);
-     * pipeline params and unconnected results keep their declared slots.
+     * pipeline params and unconnected results keep their declared slots. The pipeline workspaces
+     * likewise follow the task workspace rows they are bound to.
      */
     internal fun untangle(graph: PipelineGraph): PipelineGraph {
         val nodeIndex = graph.nodes.withIndex().associate { it.value.id to it.index }
         val inIndex = graph.nodes.associate { n -> n.id to inputsOf(n).withIndex().associate { it.value.name to it.index } }
-        fun reorder(id: String, ports: List<Port>): List<Port> {
+        val wsIndex = graph.nodes.associate { n -> n.id to ((n as? TaskNode)?.workspaces ?: emptyList()).withIndex().associate { it.value.name to it.index } }
+        fun reorder(id: String, ports: List<Port>, workspaces: Boolean): List<Port> {
+            val index = if (workspaces) wsIndex else inIndex
             val keys = ports.associate { p ->
-                p.name to graph.edges.filter { it.from.node == id && it.from.port == p.name && it.kind != EdgeKind.WORKSPACE }
+                p.name to graph.edges.filter { it.from.node == id && it.from.port == p.name && (it.kind == EdgeKind.WORKSPACE) == workspaces }
                     .mapNotNull { e ->
                         val n = nodeIndex[e.to.node] ?: return@mapNotNull null
-                        n * 100_000 + (inIndex[e.to.node]?.get(e.to.port) ?: 0)
+                        n * 100_000 + (index[e.to.node]?.get(e.to.port) ?: 0)
                     }.minOrNull()
             }
             val slots = ports.indices.filter { keys[ports[it].name] != null }
@@ -273,7 +276,13 @@ object GraphLayouter {
             slots.forEachIndexed { i, slot -> out[slot] = sorted[i] }
             return out
         }
-        return graph.copy(nodes = graph.nodes.map { n -> if (n is TaskNode) n.copy(outputs = reorder(n.id, n.outputs)) else n })
+        return graph.copy(nodes = graph.nodes.map { n ->
+            when (n) {
+                is TaskNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = false))
+                is PipelineWorkspacesNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = true))
+                else -> n
+            }
+        })
     }
 
     private fun mergeForCollapse(edges: List<Edge>, collapse: Boolean): List<List<Edge>> =

@@ -88,6 +88,7 @@ class StressTest : BasePlatformTestCase() {
                         img = BufferedImage(d.width, d.height, BufferedImage.TYPE_INT_ARGB)
                         img.createGraphics().also { c.paint(it); it.dispose() }
                         if (o == ViewOptions()) ImageIO.write(img, "png", File(out, "${rel.replace('/', '_')}-${r.name}.png"))
+                        if (o.workspaces) ImageIO.write(img, "png", File(out, "${rel.replace('/', '_')}-${r.name}-all.png"))
                     }
                     val ms = (System.nanoTime() - t0) / 1_000_000
                     val tasks = g.taskNodes
