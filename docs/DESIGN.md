@@ -557,8 +557,8 @@ never switched on automatically, whatever the pipeline size.
    intermediate layer, so it is routed between nodes instead of through them.
 3. *Ordering*: a few up/down sweeps of the barycenter heuristic over **port** positions (not node
    centers) to reduce crossings; ties broken by YAML order so the layout is deterministic and
-   stable across edits. Input ports and pipeline params stay in declaration order; connected
-   result ports follow the inputs they feed, and pipeline workspaces follow the task workspace
+   stable across edits. Input ports stay in declaration order; connected result ports and
+   pipeline params follow the inputs they feed, and pipeline workspaces follow the task workspace
    rows they are bound to, so parallel edges between two nodes do not cross (`untangle`).
 4. *Coordinates*: fixed column spacing; node width = widest label in its column; node height
    from its port count; nodes packed top-to-bottom per column. Edges drawn as cubic Béziers from

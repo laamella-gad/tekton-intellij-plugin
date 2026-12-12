@@ -253,8 +253,8 @@ object GraphLayouter {
      * Reorders the connected result ports of each task to follow the order of the input ports
      * they feed, so two edges between the same pair of nodes do not cross just because the tasks
      * list them differently. Inputs keep their declared order (tasks order params for clarity);
-     * pipeline params and unconnected results keep their declared slots. The pipeline workspaces
-     * likewise follow the task workspace rows they are bound to.
+     * unconnected ports keep their declared slots. Pipeline params follow the inputs they feed in
+     * the same way, and pipeline workspaces the task workspace rows they are bound to.
      */
     internal fun untangle(graph: PipelineGraph): PipelineGraph {
         val nodeIndex = graph.nodes.withIndex().associate { it.value.id to it.index }
@@ -279,6 +279,7 @@ object GraphLayouter {
         return graph.copy(nodes = graph.nodes.map { n ->
             when (n) {
                 is TaskNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = false))
+                is PipelineParamsNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = false))
                 is PipelineWorkspacesNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = true))
                 else -> n
             }

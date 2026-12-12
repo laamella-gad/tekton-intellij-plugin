@@ -152,6 +152,35 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals(listOf("prelaunch", "launch", "unused"), (g.node(WORKSPACES) as PipelineWorkspacesNode).outputs.map { it.name })
     }
 
+    fun testPipelineParamsFollowTheInputsTheyFeed() {
+        val f = myFixture.addFileToProject("ops.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              params:
+                - name: first
+                - name: second
+                - name: unused
+              tasks:
+                - name: t
+                  params:
+                    - name: x
+                      value: ${'$'}(params.second)
+                    - name: y
+                      value: ${'$'}(params.first)
+                  taskSpec:
+                    params:
+                      - name: x
+                      - name: y
+                    steps:
+                      - image: alpine
+        """.trimIndent()) as YAMLFile
+        val g = GraphLayouter.untangle(TektonModel.graph(project, PsiLoader.load(f).single().resource as Pipeline, f))
+        assertEquals(listOf("second", "first", "unused"), (g.node(PARAMS) as PipelineParamsNode).outputs.map { it.name })
+    }
+
     fun testUndeclaredPropagatedWorkspacesFollowPipelineOrder() {
         // from tektoncd-pipeline examples/v1/pipelineruns/propagating-workspaces.yaml: the script
         // mentions the workspaces in another order than the pipeline declares them
