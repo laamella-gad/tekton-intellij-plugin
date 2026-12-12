@@ -64,6 +64,7 @@ class SourceFeedbackTest : BasePlatformTestCase() {
     }
 
     private fun addAndFollow(source: Source, ref: Ref) {
+        TektonSources.getInstance(project)  // exists before the source is added, as in the IDE
         ProjectSourcesSettings.getInstance(project).update(listOf(source), emptyList())
         SourceFeedback.getInstance(project).follow(ref, false, null)
         TektonSources.getInstance(project).refresh()
@@ -98,5 +99,12 @@ class SourceFeedbackTest : BasePlatformTestCase() {
         assertTrue(waitFor("Resolved clone").content.contains("Task clone"))
         assertNotNull(titled("Scanning Tekton task source"))
         assertTrue(waitFor("Scanned Tekton task source").content.contains("1 Tekton resource"))
+
+        // Requested: rescanning a known directory (Refresh, settings change) reports only failures.
+        shown.clear()
+        SourceFeedback.getInstance(project).follow(Ref.Local("clone", null, SourceRef.NONE), false, null)
+        TektonSources.getInstance(project).refresh()
+        waitFor("Resolved clone")
+        assertEquals(listOf("Resolved clone"), shown.map { it.title })
     }
 }

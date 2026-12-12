@@ -49,6 +49,13 @@ class TektonSources(private val project: Project) : Disposable {
 
     private val dirIndexes = ConcurrentHashMap<String, Map<String, List<Path>>>()
     private val scanning = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Directories whose scan is a rescan: configured when the project opened, or scanned before in this
+     * session. Only a failed rescan is reported; a new directory also gets its start and result.
+     */
+    private val knownRoots = ConcurrentHashMap.newKeySet<String>().apply {
+        addAll(sources().filter { it.type == SourceType.DIR }.map { it.location.trim() })
+    }
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val queue = java.util.concurrent.ConcurrentLinkedQueue<Pair<Remote, Source>>()
     private val failures = ConcurrentHashMap<String, String>()
@@ -144,19 +151,22 @@ class TektonSources(private val project: Project) : Disposable {
     private fun scan(root: String) {
         if (!scanning.add(root)) return
         ApplicationManager.getApplication().executeOnPooledThread {
-            val started = SourceNotifications.notify(project, NotificationType.INFORMATION, "Scanning Tekton task source", listOf(root))
+            val quiet = !knownRoots.add(root)
+            val started = if (quiet) null else SourceNotifications.notify(project, NotificationType.INFORMATION, "Scanning Tekton task source", listOf(root))
             try {
                 val index = DirScanner.scan(Path.of(root))
                 LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(root))
                 dirIndexes[root] = index
-                started.expire()
-                val count = index.values.sumOf { it.size }
-                SourceNotifications.notify(project, NotificationType.INFORMATION, "Scanned Tekton task source",
-                    listOf("$root: ${plural(count, "Tekton resource")}"))
+                if (started != null) {
+                    started.expire()
+                    val count = index.values.sumOf { it.size }
+                    SourceNotifications.notify(project, NotificationType.INFORMATION, "Scanned Tekton task source",
+                        listOf("$root: ${plural(count, "Tekton resource")}"))
+                }
             } catch (e: Exception) {
                 LOG.info("Cannot scan task source $root", e)
                 dirIndexes[root] = emptyMap()
-                started.expire()
+                started?.expire()
                 SourceNotifications.notify(project, NotificationType.WARNING, "Cannot scan Tekton task source",
                     listOf("$root: ${e.message ?: e.javaClass.simpleName}"), settingsLink = true)
             } finally {

@@ -390,7 +390,9 @@ Actions (Alt+Enter on the warning). They change only plugin settings, never the 
 Tekton refs* / *Scanning Tekton task source* balloon when it starts, replaced by the outcome when it
 ends: each ref fetched (✓, or unchanged) or failed (✗ with the reason), or the number of resources
 a directory holds. Successes are reported too, so it is always visible that something happened.
-Failures are warnings with a link to the task sources settings.
+Failures are warnings with a link to the task sources settings. Rescanning a directory that was
+already configured when the project opened, or was scanned before in this session (Refresh, a
+settings change), reports only failures.
 
 ClusterTask refs only get *Ignore*. The graph node shows the reason in its tooltip
 (resolving…, ignored, no source, fetch error) and the file a resolved ref came from.
