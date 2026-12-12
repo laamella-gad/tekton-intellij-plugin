@@ -57,7 +57,8 @@ data class ElementNode(
  *   111-160) takes the template params' defaults and overwrites them by name.
  * - template param → run: `applyParamToResourceTemplate` (resource.go 135-153) replaces the text
  *   `$(tt.params.x)` anywhere in a resource template. A use in a run param's value links to that param,
- *   any other use (a name, a label) to the run's header.
+ *   any other use (a name, a label, a script) to an input row of the run named by its place (`taskSpec.steps.0.script`),
+ *   which passes nothing on.
  * - run param → Pipeline/Task param of the same name, as the PipelineRun/TaskRun passes it (tektoncd-pipeline
  *   `paramsFromPipelineRun`, pkg/reconciler/pipelinerun/resources/apply.go:131-150; `ApplyParameters`,
  *   pkg/reconciler/taskrun/resources/apply.go:395). A run param is a pass-through row, from that port to the target's.
@@ -153,22 +154,35 @@ object TriggerGraphBuilder {
                     is TaskRun -> r.params
                     else -> emptyList()
                 }
-                // A run passes each param on to the Pipeline/Task param of the same name, so each is one row with a port on
-                // both sides, like a template's.
-                val runPorts = valuePorts(passed)
-                node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source),
-                    inputs = runPorts, outputs = runPorts, passThrough = true)
-                edge(id, runId)
-                runTemplate[runId] = id
                 // $(tt.params.x) is replaced as text anywhere in the resource template.
                 val declared = ports.map { it.name }.toSet()
                 val paramValue = Regex("""^resourcetemplates\.$i\.spec\.params\.(\d+)\.value(\..*)?$""")
+                val uses = ArrayList<Pair<String, Text>>()
+                val links = ArrayList<Triple<String, String?, String>>()
                 for (text in t.texts) if (text.path.startsWith("resourcetemplates.$i.")) for (m in Lint.TT_PARAM.findAll(text.text)) {
                     val name = m.groupValues[1]
                     if (name !in declared) continue
+                    // A use in a run param's value feeds that param; any other use gets a row of its own, named by its place
+                    // in the run (`taskSpec.steps.0.script`, `metadata.generateName`).
                     val to = paramValue.find(text.path)?.groupValues?.get(1)?.toInt()?.let { passed.getOrNull(it)?.name }
-                    data(id, name, runId, to, text.text)
+                        ?: text.path.removePrefix("resourcetemplates.$i.").removePrefix("spec.").also { row ->
+                            if (uses.none { it.first == row }) uses += row to text
+                        }
+                    links += Triple(name, to, text.text)
                 }
+                // A run passes each param on to the Pipeline/Task param of the same name, so each is one row with a port on
+                // both sides, like a template's. The other uses are input rows after them; they pass nothing on.
+                val runPorts = valuePorts(passed)
+                // A multi-line value (a script) is shown by its lines that use a param.
+                val useRows = uses.map { (row, text) ->
+                    val shown = text.text.lines().filter { Lint.TT_PARAM.containsMatchIn(it) }.joinToString(" ⏎ ") { it.trim() }
+                    Port(row, null, PortState.BOUND, shown, shown, text.source)
+                }
+                node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source),
+                    inputs = runPorts + useRows, outputs = runPorts, passThrough = true)
+                edge(id, runId)
+                runTemplate[runId] = id
+                links.forEach { (name, to, text) -> data(id, name, runId, to, text) }
                 when (r) {
                     is PipelineRun -> target(runId, r.pipelineRef, true, r.pipelineSpec, r.pipelineRef?.source ?: rt.source, r.params)
                     is TaskRun -> target(runId, r.taskRef, false, r.taskSpec, r.taskRef?.source ?: rt.source, r.params)
@@ -340,7 +354,12 @@ object TriggerGraphBuilder {
                         raw[n.id to p.name] = v
                         if (v == written) p.copy(literal = ParamReplacements.shorten(v))
                         else p.copy(literal = ParamReplacements.shorten(v), derived = true, filled = v)
-                    }.let { undeclared(n, it, TARGET) }
+                    }.let { ps ->
+                        // Only the run's params pass on; a use row is never "not declared" by the target.
+                        val passing = n.outputs.map { it.name }.toSet()
+                        val checked = undeclared(n, ps.filter { it.name in passing }, TARGET).associateBy { it.name }
+                        ps.map { checked[it.name] ?: it }
+                    }
                 }
                 else -> continue
             }
@@ -349,7 +368,7 @@ object TriggerGraphBuilder {
         val out = nodes.values.map { n ->
             val inputs = filled[n.id] ?: n.inputs
             n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
-                outputs = if (n.passThrough) inputs.map(::passedOn) else n.outputs)
+                outputs = if (n.passThrough) n.outputs.map { o -> passedOn(inputs.first { it.name == o.name }) } else n.outputs)
         }
         return PipelineGraph(root, out, edges.toList())
     }

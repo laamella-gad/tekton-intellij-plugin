@@ -754,7 +754,8 @@ how an event's values travel (sketch shows headers only):
     unused (`event.go` 119-160): a warning, struck through as an undeclared task param;
   - `$(tt.params.x)` is replaced as text anywhere in a resource template (`applyParamToResourceTemplate`,
     `resource.go` 135-153): a use in a run param's value links to that run param port, any other use
-    (name, labels, ...) to the run's header;
+    (name, labels, a step's script, ...) to an input row of the run named by its place
+    (`metadata.generateName`, `taskSpec.steps.0.script`); such a row passes nothing on;
   - a run param is also one row with a port on both sides, and feeds the Pipeline/Task param of the
     same name (`paramsFromPipelineRun`, pipeline `pkg/reconciler/pipelinerun/resources/apply.go:131-150`); the Pipeline/Task shows its declared
     params, as bound, defaulted or missing over all runs that use it. A run param the resolved
@@ -881,6 +882,8 @@ Rule severities: native inspection profile (no custom UI).
 |---|---|
 | Graph placement | Editor tab, not a side tool window: too narrow for wide pipelines |
 | Trigger node contents | What each interceptor checks replaces the plain "interceptor x" lines; the event fields the bindings read are the Trigger's out-ports, so binding params became pass-through rows (an edge comes in, the value goes on). Extensions are not checked against what interceptors add: a custom interceptor can add anything |
+| Template param uses outside run params | A `$(tt.params.x)` in a run's name, labels or inline Task script gets an input row on the run, named by its path, instead of an edge into the header (user's choice). The row is bound, has no out-port, and is never flagged as undeclared by the target |
+| Selection keeps edge widths | Highlighted edges were drawn 1px wider; with 2.5px structure edges that read as every line growing. Dimming the rest is the only selection cue for edges (user's choice) |
 | Tekton parity | Every lint rule and all graph drawing logic follow Tekton's source code (validation in `pkg/apis/pipeline/v1/*_validation.go`, run-time behaviour in `pkg/reconciler/`, variables in `pkg/substitution/`), checked against it, never guessed. Rules Tekton enforces are errors. Deviations: param and result name format is a warning, though Tekton rejects it |
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |

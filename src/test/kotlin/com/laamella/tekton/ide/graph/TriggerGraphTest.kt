@@ -233,6 +233,47 @@ class TriggerGraphTest : BasePlatformTestCase() {
             g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == t.id }.map { it.from.port to it.to.port })
     }
 
+    /** Reported: a template param used in a run's script, not in its params, reached the run's header only. */
+    fun testTemplateParamUsedOutsideRunParamsGetsARow() {
+        val f = myFixture.configureByText("script.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerTemplate
+            metadata:
+              name: tpl
+            spec:
+              params:
+                - name: files
+                - name: id
+              resourcetemplates:
+                - apiVersion: tekton.dev/v1
+                  kind: TaskRun
+                  metadata:
+                    generateName: run-$(tt.params.id)-
+                  spec:
+                    params:
+                      - name: p
+                        value: $(tt.params.id)
+                    taskSpec:
+                      params:
+                        - name: p
+                      steps:
+                        - image: ubuntu
+                          script: echo "$(tt.params.files) $(tt.params.id)"
+        """.trimIndent()) as YAMLFile
+        val tpl = PsiLoader.load(f).map { it.resource }.single()
+        val g = TektonModel.triggerGraph(project, tpl, f)
+        val run = g.el("run-\$(tt.params.id)-")
+        // A use outside the run's params is an input row of its own; only the params pass on to the Task.
+        assertEquals(listOf("p", "metadata.generateName", "taskSpec.steps.0.script"), run.inputs.map { it.name })
+        assertEquals(listOf("p"), run.outputs.map { it.name })
+        val script = run.inputs.single { it.name == "taskSpec.steps.0.script" }
+        assertEquals(PortState.BOUND, script.state)
+        // Only the script's lines that use a param, with references shortened like any other value.
+        assertEquals("echo \"\$(…) \$(…)\"", script.literal)
+        assertEquals(setOf("id" to "p", "id" to "metadata.generateName", "files" to "taskSpec.steps.0.script", "id" to "taskSpec.steps.0.script"),
+            g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == g.el("tpl").id }.map { it.from.port to it.to.port }.toSet())
+    }
+
     fun testParamsFlowThroughPorts() {
         val g = graph()
         val inline = g.el("(inline bindings)").outputs.single()
@@ -411,8 +452,8 @@ class TriggerGraphTest : BasePlatformTestCase() {
         assertEquals(listOf("bound" to PortState.BOUND, "defaulted" to PortState.BOUND, "missing" to PortState.NO_VALUE),
             tpl.outputs.map { it.name to it.state })
         val run = g.el("run-$(tt.params.missing)").id
-        // Two uses in param a's value link to that port; the use in the name links to the header.
-        assertEquals(setOf("bound" to "a", "defaulted" to "a", "missing" to null),
+        // Two uses in param a's value link to that port; the use in the name links to a row of its own.
+        assertEquals(setOf("bound" to "a", "defaulted" to "a", "missing" to "metadata.name"),
             g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == tpl.id && it.to.node == run }.map { it.from.port to it.to.port }.toSet())
     }
 
