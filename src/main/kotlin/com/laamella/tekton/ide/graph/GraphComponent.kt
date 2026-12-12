@@ -414,8 +414,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         when {
             p.workspace -> { g.color = Colors.workspace; g.fill(java.awt.geom.Rectangle2D.Double(cx - 4.5, cy - 4.5, 9.0, 9.0)) }
             else -> when (p.port.state) {
-                // The color of the param edges that end in it.
-                PortState.BOUND, PortState.MATRIX -> { g.color = Colors.dataEdge; g.fill(dot) }
+                PortState.BOUND, PortState.MATRIX -> { g.color = Colors.data; g.fill(dot) }
                 PortState.DEFAULTED -> { g.color = Colors.nodeFill; g.fill(dot); g.color = Colors.runAfter; g.stroke = BasicStroke(1.5f); g.draw(dot) }
                 PortState.MISSING_REQUIRED, PortState.NO_VALUE -> {
                     g.color = Colors.nodeFill; g.fill(dot); g.color = if (p.port.state == PortState.NO_VALUE) Colors.warning else Colors.error
@@ -709,7 +708,7 @@ object Colors {
     val secondary = JBColor.namedColor("Label.infoForeground", JBColor(0x6C707E, 0x9DA0A8))
     val data = key("data", 0x3574F0, 0x548AF7)
     /**
-     * Param and result edges and their bound port dots: a soft blue that sits next to the grey node edges (`Component.borderColor`)
+     * Param and result edges: a soft blue that sits next to the grey node edges (`Component.borderColor`)
      * instead of over them. No platform key means this; the values are New UI palette Blue9 (light)
      * and Blue3 (dark), the same lightness steps as that grey.
      */
