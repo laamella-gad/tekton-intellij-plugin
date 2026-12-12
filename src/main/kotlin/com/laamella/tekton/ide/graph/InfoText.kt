@@ -20,12 +20,7 @@ object InfoText {
         return when (s) {
             is Selection.OfNode -> nodeInfo(graph, n)
             is Selection.OfPort -> {
-                val ports = when {
-                    s.workspace && n is TaskNode -> n.workspaces
-                    s.side == PortSide.IN -> (n as? TaskNode)?.inputs ?: (n as? HasInputs)?.inputs
-                    else -> (n as? TaskNode)?.outputs ?: (n as? HasOutputs)?.outputs
-                } ?: emptyList()
-                val p = ports.firstOrNull { it.name == s.port } ?: return HINT
+                val p = n.port(s.port, s.side, s.workspace) ?: return HINT
                 portInfo(graph, n, p, s.side, s.workspace)
             }
         }
@@ -37,65 +32,29 @@ object InfoText {
         append("</table></html>")
     }
 
+    private fun file(url: String) = code(url.substringAfter("://").let { p -> if (p.length > 70) "…" + p.takeLast(69) else p })
+
+    /** The same parts for every kind of node; only a task adds what a PipelineTask says. */
     private fun nodeInfo(graph: PipelineGraph, n: Node): String {
         val lines = ArrayList<Pair<String, String>>()
-        if (n is ElementNode) return elementInfo(graph, n)
-        if (n is TaskNode) {
-            if (n.displayName != null) {
-                lines += "name" to code(n.task.name)
-                DisplayNames.written(n.task)?.takeIf { it != n.displayName }?.let { lines += "displayName" to code(it) }
-            }
-            DisplayNames.includeNames(n.task).takeIf { it.isNotEmpty() }?.let { names ->
-                lines += "matrix names" to code(names.joinToString(", ")) + " <font color='gray'>(per matching combination)</font>"
-            }
-            lines += "ref" to code(n.task.target.display()) + when {
-                n.isUnresolved -> when (val why = n.why) {
-                    Unresolved.Pending -> " <font color='gray'>(resolving…)</font>"
-                    Unresolved.Ignored -> " <font color='gray'>(ignored)</font>"
-                    Unresolved.NoSource -> " <font color='gray'>(no task source serves it)</font>"
-                    is Unresolved.Failed -> " <font color='gray'>(${esc(why.message)})</font>"
-                    null -> (((n.task.target as? TaskTarget.TaskByRef)?.ref as? com.laamella.tekton.model.Ref.Local)?.version
-                        ?.takeIf { it != "current" && it != "latest" }
-                        ?.let { " <font color='gray'>(version ${esc(it)} not found)</font>" }
-                        ?: " <font color='gray'>(not found)</font>")
-                }
-                n.isCustom -> " <font color='gray'>(custom task, not checked)</font>"
-                else -> ""
-            }
-            n.resolved?.source?.file?.takeIf { n.task.target is TaskTarget.TaskByRef || n.task.target is TaskTarget.PipelineByRef }
-                ?.let { lines += "from" to code(it.substringAfter("://").let { p -> if (p.length > 70) "…" + p.takeLast(69) else p }) }
-            if (n.alsoIn.isNotEmpty()) lines += "also in" to n.alsoIn.joinToString("<br>") { esc(it) } + " <font color='gray'>(shadowed)</font>"
-            if (n.isFinally) lines += "section" to "finally"
-            if (n.task.runAfter.isNotEmpty()) lines += "runAfter" to code(n.task.runAfter.joinToString(", "))
-            n.task.whenExprs.forEach { lines += "when" to code(it.display()) }
-            val missing = n.inputs.filter { it.state == PortState.MISSING_REQUIRED }.map { it.name }
-            if (missing.isNotEmpty()) lines += "missing" to "<font color='red'>required param ${esc(missing.joinToString(", "))} not passed</font>"
-            val unknown = n.inputs.filter { it.state == PortState.UNKNOWN }.map { it.name }
-            if (unknown.isNotEmpty()) lines += "unknown" to "<font color='red'>param ${esc(unknown.joinToString(", "))} not declared by the task</font>"
-            if (n.workspaces.isNotEmpty()) lines += "workspaces" to code(n.workspaces.joinToString(", ") { it.name + " ← " + (it.literal ?: "?") })
-            val steps = (n.resolved as? com.laamella.tekton.model.Task)?.steps ?: (n.task.target as? TaskTarget.InlineTask)?.spec?.steps
-            steps?.takeIf { it.isNotEmpty() }?.let { s ->
-                lines += "steps" to code(s.joinToString(", ") { st -> (st.name ?: "?") + (st.ref?.let { " → ${it.display()}" } ?: "") })
-            }
-            return rows(n.title, lines)
+        if (n is ElementNode) lines += "kind" to esc(n.kind)
+        if (n is TaskNode) taskLines(n, lines)
+        else {
+            n.resolved?.source?.file?.let { lines += "file" to file(it) }
+            if (n.unresolved) lines += "ref" to "<font color='gray'>(not found)</font>"
         }
-        val downstream = graph.edges.filter { it.from.node == n.id }.map { it.to.node }.distinct()
-        val upstream = graph.edges.filter { it.to.node == n.id }.map { it.from.node }.distinct()
-        if (downstream.isNotEmpty()) lines += "used by" to code(downstream.joinToString(", "))
-        if (upstream.isNotEmpty()) lines += "fed by" to code(upstream.joinToString(", "))
-        return rows(n.title, lines)
-    }
-
-    private fun elementInfo(graph: PipelineGraph, n: ElementNode): String {
-        val lines = ArrayList<Pair<String, String>>()
-        lines += "kind" to esc(n.kind)
-        n.resolved?.source?.file?.let { lines += "from" to code(it.substringAfter("://").let { p -> if (p.length > 70) "…" + p.takeLast(69) else p }) }
-        if (n.unresolved) lines += "ref" to "<font color='gray'>(not found)</font>"
         n.lines.forEach { l -> lines += "" to code(l) }
-        val downstream = graph.edges.filter { it.from.node == n.id }.mapNotNull { graph.node(it.to.node)?.title }.distinct()
         val upstream = graph.edges.filter { it.to.node == n.id }.mapNotNull { graph.node(it.from.node)?.title }.distinct()
+        val downstream = graph.edges.filter { it.from.node == n.id }.mapNotNull { graph.node(it.to.node)?.title }.distinct()
         if (upstream.isNotEmpty()) lines += "from" to code(upstream.joinToString(", "))
         if (downstream.isNotEmpty()) lines += "to" to code(downstream.joinToString(", "))
+        val warn = ColorUtil.toHtmlColor(Colors.warning)
+        fun names(ports: List<Port>, state: PortState) = ports.filter { it.state == state }.map { it.name }.takeIf { it.isNotEmpty() }?.joinToString(", ")
+        names(n.inputs, PortState.MISSING_REQUIRED)?.let { lines += "missing" to "<font color='red'>required param ${esc(it)} not passed</font>" }
+        names(n.inputs, PortState.NO_VALUE)?.let { lines += "no value" to "<font color='$warn'>param ${esc(it)} has no default and no binding</font>" }
+        names(n.inputs, PortState.UNKNOWN)?.let { lines += "unknown" to "<font color='$warn'>param ${esc(it)} passed, but not declared where it goes</font>" }
+        if (!n.passThrough) names(n.outputs, PortState.UNKNOWN)?.let { lines += "unknown" to "<font color='$warn'>param ${esc(it)} used, but not declared</font>" }
+        if (n.workspaces.isNotEmpty()) lines += "workspaces" to code(n.workspaces.joinToString(", ") { it.name + " ← " + (it.literal ?: "?") })
         n.issues.forEach { f ->
             val color = when (f.severity) {
                 Severity.ERROR -> ColorUtil.toHtmlColor(Colors.error)
@@ -105,6 +64,40 @@ object InfoText {
             lines += f.ruleId to "<font color='$color'>${esc(f.message)}</font>"
         }
         return rows(n.title, lines)
+    }
+
+    private fun taskLines(n: TaskNode, lines: MutableList<Pair<String, String>>) {
+        if (n.displayName != null) {
+            lines += "name" to code(n.task.name)
+            DisplayNames.written(n.task)?.takeIf { it != n.displayName }?.let { lines += "displayName" to code(it) }
+        }
+        DisplayNames.includeNames(n.task).takeIf { it.isNotEmpty() }?.let { names ->
+            lines += "matrix names" to code(names.joinToString(", ")) + " <font color='gray'>(per matching combination)</font>"
+        }
+        lines += "ref" to code(n.task.target.display()) + when {
+            n.isUnresolved -> when (val why = n.why) {
+                Unresolved.Pending -> " <font color='gray'>(resolving…)</font>"
+                Unresolved.Ignored -> " <font color='gray'>(ignored)</font>"
+                Unresolved.NoSource -> " <font color='gray'>(no task source serves it)</font>"
+                is Unresolved.Failed -> " <font color='gray'>(${esc(why.message)})</font>"
+                null -> (((n.task.target as? TaskTarget.TaskByRef)?.ref as? com.laamella.tekton.model.Ref.Local)?.version
+                    ?.takeIf { it != "current" && it != "latest" }
+                    ?.let { " <font color='gray'>(version ${esc(it)} not found)</font>" }
+                    ?: " <font color='gray'>(not found)</font>")
+            }
+            n.isCustom -> " <font color='gray'>(custom task, not checked)</font>"
+            else -> ""
+        }
+        n.resolved?.source?.file?.takeIf { n.task.target is TaskTarget.TaskByRef || n.task.target is TaskTarget.PipelineByRef }
+            ?.let { lines += "file" to file(it) }
+        if (n.alsoIn.isNotEmpty()) lines += "also in" to n.alsoIn.joinToString("<br>") { esc(it) } + " <font color='gray'>(shadowed)</font>"
+        if (n.isFinally) lines += "section" to "finally"
+        if (n.task.runAfter.isNotEmpty()) lines += "runAfter" to code(n.task.runAfter.joinToString(", "))
+        n.task.whenExprs.forEach { lines += "when" to code(it.display()) }
+        val steps = (n.resolved as? com.laamella.tekton.model.Task)?.steps ?: (n.task.target as? TaskTarget.InlineTask)?.spec?.steps
+        steps?.takeIf { it.isNotEmpty() }?.let { s ->
+            lines += "steps" to code(s.joinToString(", ") { st -> (st.name ?: "?") + (st.ref?.let { " → ${it.display()}" } ?: "") })
+        }
     }
 
     private fun portInfo(graph: PipelineGraph, n: Node, p: Port, side: PortSide, ws: Boolean): String {
@@ -123,9 +116,12 @@ object InfoText {
         if (side == PortSide.IN && from.isNotEmpty()) lines += "comes from" to code(from.joinToString(", "))
         if (side == PortSide.OUT && to.isNotEmpty()) lines += "goes to" to code(to.joinToString(", "))
         when (p.state) {
-            PortState.DEFAULTED -> lines += "note" to if (ws) "optional, not bound" else "not passed; the task's default is used"
+            PortState.DEFAULTED -> lines += "note" to if (ws) "optional, not bound" else "not passed; the default is used"
             PortState.MISSING_REQUIRED -> lines += "problem" to "<font color='red'>required ${if (ws) "workspace" else "param"}, not passed</font>"
-            PortState.UNKNOWN -> lines += "problem" to "<font color='red'>not declared by ${if (n is TaskNode) "the task" else "the pipeline"}</font>"
+            PortState.NO_VALUE -> lines += "problem" to "<font color='${ColorUtil.toHtmlColor(Colors.warning)}'>" +
+                "no default and no binding: stays <code>\$(tt.params.${esc(p.name)})</code> in the resources</font>"
+            PortState.UNKNOWN -> lines += "problem" to "<font color='${ColorUtil.toHtmlColor(Colors.warning)}'>" +
+                (if (side == PortSide.OUT) "used, but not declared" else "passed, but not declared where it goes") + "</font>"
             PortState.UNUSED -> lines += "note" to "never used"
             PortState.MATRIX -> lines += "note" to "matrix: fans out over the values"
             PortState.BOUND -> {}

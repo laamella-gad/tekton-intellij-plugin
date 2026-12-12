@@ -308,15 +308,11 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val composite = g.composite
         if (dimmed) g.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.35f)
 
-        val task = n as? TaskNode
-        val element = n as? ElementNode
-        val hasError = task?.let { t -> t.inputs.any { it.state == PortState.MISSING_REQUIRED } || t.workspaces.any { it.state == PortState.MISSING_REQUIRED } }
-            ?: (element?.severity == Severity.ERROR)
-        val hasWarning = task?.let { t -> t.inputs.any { it.state == PortState.UNKNOWN } || t.workspaces.any { it.state == PortState.UNKNOWN } }
-            ?: (element?.severity == Severity.WARNING)
-        val hasWeak = element?.severity == Severity.WEAK
-        val unresolved = task?.isUnresolved ?: element?.unresolved ?: false
-        val synthetic = task == null && element == null
+        val severity = n.severity
+        val hasError = severity == Severity.ERROR
+        val hasWarning = severity == Severity.WARNING
+        val hasWeak = severity == Severity.WEAK
+        val synthetic = n.synthetic
         val selected = sel is Selection.OfNode && sel.node == n.id
 
         val shape = RoundRectangle2D.Double(b.x.toDouble(), b.y.toDouble(), b.w.toDouble(), b.h.toDouble(), 10.0, 10.0)
@@ -328,17 +324,17 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             selected -> Colors.data
             else -> Colors.border
         }
-        g.stroke = if (unresolved || synthetic || task?.isCustom == true)
+        g.stroke = if (n.dashed)
             BasicStroke(if (selected) 2.4f else 1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(5f, 3f), 0f)
         else BasicStroke(if (selected) 2.4f else 1.4f)
         g.draw(shape)
 
         // Header.
-        g.color = when {
-            n is PipelineWorkspacesNode -> Colors.workspace
-            synthetic -> Colors.runAfter
-            task?.isFinally == true -> Colors.finallyMarker
-            else -> Colors.data
+        g.color = when (n.marker) {
+            Marker.WORKSPACE -> Colors.workspace
+            Marker.PIPELINE -> Colors.runAfter
+            Marker.FINALLY -> Colors.finallyMarker
+            Marker.DATA -> Colors.data
         }
         g.fillRoundRect(b.x + 12, b.y + 12, 8, 8, 3, 3)
         g.font = boldFont
@@ -347,8 +343,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             hasError -> "✖"
             hasWarning -> "▲"
             hasWeak -> "●"
-            unresolved && task?.why == com.laamella.tekton.model.Unresolved.Pending -> "…"
-            unresolved -> "?"
+            n.pending -> "…"
+            n.unresolved -> "?"
             else -> null
         }
         val titleRight = b.x + b.w - (if (badge != null) 26 else 10)
@@ -368,12 +364,12 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             }
             g.drawString(badge, b.x + b.w - 20, b.y + 19)
         }
-        if (element != null && element.lines.isNotEmpty() && !options.collapse) {
+        if (n.lines.isNotEmpty() && !options.collapse) {
             g.color = Colors.separator
             g.drawLine(b.x + 1, b.y + m.header - 2, b.x + b.w - 1, b.y + m.header - 2)
             g.font = smallFont
             g.color = Colors.foreground
-            element.lines.forEachIndexed { i, line -> drawClipped(g, line, b.x + m.portPad, b.y + m.header + i * m.row + 15, b.x + b.w - 8) }
+            n.lines.forEachIndexed { i, line -> drawClipped(g, line, b.x + m.portPad, b.y + m.header + i * m.row + 15, b.x + b.w - 8) }
         }
         if (b.ports.isNotEmpty() && !options.collapse) {
             g.color = Colors.separator
@@ -418,8 +414,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             else -> when (p.port.state) {
                 PortState.BOUND, PortState.MATRIX -> { g.color = Colors.data; g.fill(dot) }
                 PortState.DEFAULTED -> { g.color = Colors.nodeFill; g.fill(dot); g.color = Colors.runAfter; g.stroke = BasicStroke(1.5f); g.draw(dot) }
-                PortState.MISSING_REQUIRED -> {
-                    g.color = Colors.nodeFill; g.fill(dot); g.color = Colors.error
+                PortState.MISSING_REQUIRED, PortState.NO_VALUE -> {
+                    g.color = Colors.nodeFill; g.fill(dot); g.color = if (p.port.state == PortState.NO_VALUE) Colors.warning else Colors.error
                     g.stroke = BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(2.5f, 2f), 0f); g.draw(dot)
                 }
                 PortState.UNKNOWN -> { g.color = Colors.error; g.fill(dot) }
@@ -431,6 +427,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val bad = p.port.state == PortState.MISSING_REQUIRED || p.port.state == PortState.UNKNOWN
         g.color = when {
             bad -> Colors.error
+            p.port.state == PortState.NO_VALUE -> Colors.warning
             p.port.state == PortState.DEFAULTED || p.port.state == PortState.UNUSED -> Colors.secondary
             else -> Colors.foreground
         }
@@ -519,45 +516,18 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         TektonModel.navigate(project, src)
     }
 
-    private fun portOf(n: Node, s: Selection.OfPort): Port? = when {
-        s.workspace && n is TaskNode -> n.workspaces.firstOrNull { it.name == s.port }
-        s.side == PortSide.IN -> (n as? HasInputs)?.inputs?.firstOrNull { it.name == s.port }
-            ?: (n as? TaskNode)?.inputs?.firstOrNull { it.name == s.port }
-        else -> (n as? HasOutputs)?.outputs?.firstOrNull { it.name == s.port }
-            ?: (n as? TaskNode)?.outputs?.firstOrNull { it.name == s.port }
-    }
+    private fun portOf(n: Node, s: Selection.OfPort): Port? = n.port(s.port, s.side, s.workspace)
 
+    /** Go to the YAML, to the definition it refers to, and open a referenced Pipeline in its own graph tab. */
     private fun showPopup(e: MouseEvent, n: Node) {
-        if (n is ElementNode) return showElementPopup(e, n)
-        val t = n as? TaskNode ?: return
         val menu = JPopupMenu()
-        menu.add(JMenuItem("Go to PipelineTask").apply { addActionListener { TektonModel.navigate(project, t.source) } })
-        val def = t.resolved
-        menu.add(JMenuItem("Go to Task Definition").apply {
-            val inline = t.task.target as? com.laamella.tekton.model.TaskTarget.InlineTask
-            // An embedded taskSpec is the PipelineTask itself; a PaC-inlined task lives in its own file.
-            isEnabled = def != null && (inline == null || inline.origin != null)
-            addActionListener { TektonModel.navigate(project, def?.nameSource) }
-        })
-        if (def is com.laamella.tekton.model.Pipeline) {
-            // Pipelines-in-Pipelines: the child gets its own graph tab.
-            menu.addSeparator()
-            menu.add(JMenuItem("Open Child Pipeline").apply {
-                addActionListener {
-                    TektonGraphService.getInstance(project).open(GraphTarget(def.kind, def.name, def.source.file))
-                }
-            })
-        }
-        menu.show(this, e.x, e.y)
-    }
-
-    /** EventListener view (design §8.4): go to the YAML; a Pipeline opens in its own graph tab. */
-    private fun showElementPopup(e: MouseEvent, n: ElementNode) {
-        val menu = JPopupMenu()
-        menu.add(JMenuItem("Go to ${n.kind}").apply {
+        menu.add(JMenuItem("Go to ${n.kindLabel}").apply {
             isEnabled = n.source != null
             addActionListener { TektonModel.navigate(project, n.source) }
         })
+        n.definition?.let { def ->
+            menu.add(JMenuItem("Go to ${n.resolved?.kind ?: "Task"} Definition").apply { addActionListener { TektonModel.navigate(project, def) } })
+        }
         val p = n.resolved as? com.laamella.tekton.model.Pipeline
         if (p != null) {
             menu.addSeparator()

@@ -4,6 +4,25 @@ import com.laamella.tekton.model.*
 
 enum class Severity { ERROR, WARNING, WEAK, INFO }
 
+/** Lint findings as graph badges. */
+object Findings {
+    /** Each finding goes to the node with the smallest YAML span around it; findings outside every span are dropped. */
+    fun byNode(spans: Map<String, List<SourceRef>>, findings: List<Finding>): Map<String, List<Finding>> {
+        val byNode = HashMap<String, MutableList<Finding>>()
+        for (f in findings) {
+            var best: String? = null
+            var size = Int.MAX_VALUE
+            for ((id, ss) in spans) for (s in ss) {
+                if (s.file == f.source.file && s.startOffset <= f.source.startOffset && f.source.endOffset <= s.endOffset && s.endOffset - s.startOffset < size) {
+                    best = id; size = s.endOffset - s.startOffset
+                }
+            }
+            best?.let { byNode.getOrPut(it) { ArrayList() } += f }
+        }
+        return byNode
+    }
+}
+
 /** One IDE inspection per category (design §7). */
 enum class LintCategory { REFERENCES, PARAMS_WORKSPACES, STRUCTURE, DEPRECATED, SYNTAX, BEST_PRACTICES }
 

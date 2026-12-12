@@ -3,6 +3,7 @@ package com.laamella.tekton.ide.graph
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.laamella.tekton.analysis.EdgeKind
 import com.laamella.tekton.analysis.ElementNode
+import com.laamella.tekton.analysis.GraphLayouter
 import com.laamella.tekton.analysis.PortState
 import com.laamella.tekton.analysis.PortSide
 import com.laamella.tekton.analysis.PipelineGraph
@@ -296,12 +297,70 @@ class TriggerGraphTest : BasePlatformTestCase() {
         assertEquals(listOf(
             Triple("bound", PortState.BOUND, "\$(…)"),
             Triple("defaulted", PortState.DEFAULTED, "main"),
-            Triple("missing", PortState.MISSING_REQUIRED, null),
+            // Accepted by Triggers, only logged (sink.go 443-445): a warning, not an error.
+            Triple("missing", PortState.NO_VALUE, null),
         ), tpl.inputs.map { Triple(it.name, it.state, it.literal) })
         val run = g.el("run-$(tt.params.missing)").id
         // Two uses in param a's value link to that port; the use in the name links to the header.
         assertEquals(setOf("bound" to "a", "defaulted" to "a", "missing" to null),
             g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == tpl.id && it.to.node == run }.map { it.from.port to it.to.port }.toSet())
+    }
+
+    fun testTriggerNodesShowProblemsLikeTasks() {
+        myFixture.addFileToProject("t.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerTemplate
+            metadata:
+              name: tpl
+            spec:
+              params:
+                - name: used
+                - name: missing
+              resourcetemplates:
+                - apiVersion: tekton.dev/v1
+                  kind: PipelineRun
+                  metadata:
+                    generateName: run-
+                  spec:
+                    pipelineSpec:
+                      params:
+                        - name: declared
+                      tasks: []
+                    params:
+                      - name: declared
+                        value: $(tt.params.used)
+                      - name: extra
+                        value: x
+        """.trimIndent())
+        val f = myFixture.configureByText("el.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: EventListener
+            metadata:
+              name: el
+            spec:
+              triggers:
+                - name: t
+                  bindings:
+                    - name: used
+                      value: a
+                    - name: spare
+                      value: b
+                  template:
+                    ref: tpl
+        """.trimIndent()) as YAMLFile
+        val g = TektonModel.triggerGraph(project, PsiLoader.load(f).map { it.resource }.filterIsInstance<EventListener>().single(), f)
+        // Extra params are accepted (Triggers keeps them unused, Pipelines ignores them): warnings, as for a task.
+        assertEquals(mapOf("used" to PortState.BOUND, "spare" to PortState.UNKNOWN),
+            g.el("(inline bindings)").outputs.associate { it.name to it.state })
+        assertEquals(Severity.WARNING, g.el("(inline bindings)").severity)
+        assertEquals(mapOf("declared" to PortState.BOUND, "extra" to PortState.UNKNOWN),
+            g.el("run-").inputs.associate { it.name to it.state })
+        assertEquals(Severity.WARNING, g.el("tpl").severity)
+        // A value that is not there reads the same as on a pipeline param.
+        val layout = GraphLayouter.layout(g, ViewOptions(), { t, _ -> t.length * 7 })
+        val tpl = layout.nodes.single { it.node.title == "tpl" }.ports.filter { it.side == PortSide.IN }.associate { it.label to it.value }
+        assertEquals("= (no default)", tpl["missing"])
+        assertEquals("← a", tpl["used"])
     }
 
     fun testUnresolvedRefsAndBadges() {

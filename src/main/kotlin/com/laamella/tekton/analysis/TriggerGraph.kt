@@ -12,20 +12,24 @@ data class ElementNode(
     override val id: String,
     val kind: String,
     override val title: String,
-    val column: Int,
-    val order: Int,
-    val lines: List<String>,
+    override val column: Int,
+    override val order: Int,
+    override val lines: List<String>,
     override val source: SourceRef?,
     /** The Pipeline/Task/Trigger/... this node stands for, when it resolved. */
-    val resolved: TektonResource? = null,
-    val unresolved: Boolean = false,
-    val issues: List<Finding> = emptyList(),
+    override val resolved: TektonResource? = null,
+    override val unresolved: Boolean = false,
+    override val issues: List<Finding> = emptyList(),
     override val inputs: List<Port> = emptyList(),
     override val outputs: List<Port> = emptyList(),
-    val passThrough: Boolean = false,
-) : Node, HasInputs, HasOutputs {
-    /** The worst severity among [issues]. */
-    val severity: Severity? get() = issues.minByOrNull { it.severity.ordinal }?.severity
+    override val passThrough: Boolean = false,
+) : Node {
+    override val subtitle get() = kind
+    override val kindLabel get() = kind
+    override val placement get() = Placement.FIXED
+    /** A node with outputs that are not its inputs is where values start (bindings). */
+    override val outputValues get() = !passThrough
+    override fun withOutputs(outputs: List<Port>) = copy(outputs = outputs)
 }
 
 /**
@@ -211,18 +215,7 @@ object TriggerGraphBuilder {
         }
         el.matchLabels?.let { m -> triggers.filter { selects(it.labels, m) }.forEach { resourceTrigger(root, it) } }
 
-        // Each finding goes to the node with the smallest YAML span around it.
-        val byNode = HashMap<String, MutableList<Finding>>()
-        for (f in findings) {
-            var best: String? = null
-            var size = Int.MAX_VALUE
-            for ((id, ss) in spans) for (s in ss) {
-                if (s.file == f.source.file && s.startOffset <= f.source.startOffset && f.source.endOffset <= s.endOffset && s.endOffset - s.startOffset < size) {
-                    best = id; size = s.endOffset - s.startOffset
-                }
-            }
-            best?.let { byNode.getOrPut(it) { ArrayList() } += f }
-        }
+        val byNode = Findings.byNode(spans, findings)
 
         // Drop empty columns (no triggerGroups, no runs, ...).
         val used = nodes.values.map { it.column }.toSortedSet().withIndex().associate { it.value to it.index }
@@ -233,10 +226,26 @@ object TriggerGraphBuilder {
         fun fromEdges(id: String, p: Port): String? =
             incoming[id to p.name]?.map { raw[it.from.node to it.from.port!!] }?.distinct()?.singleOrNull()
         val filled = HashMap<String, List<Port>>()
+        val filledOut = HashMap<String, List<Port>>()
+        val dataOut = edges.filter { it.kind == EdgeKind.DATA && it.from.port != null }.map { it.from.node to it.from.port!! }.toSet()
+        // A param the next node does not declare: Triggers keeps a binding's extra params (event.go 119-160) but only
+        // replaces what the template names; Pipelines ignores a run's extra params ("Extra Parameters are allowed",
+        // pipeline pkg/reconciler/pipelinerun/resources/validate_params.go:55; taskrun/validate_taskrun.go:85).
+        // Only known when that node resolved.
+        fun undeclared(n: ElementNode, ports: List<Port>, next: Int): List<Port> {
+            val declares = edges.any { e ->
+                e.kind == EdgeKind.TRIGGER && e.from.node == n.id && nodes[e.to.node]?.let { it.column == next && !it.unresolved } == true
+            }
+            return if (!declares) ports else ports.map { p -> if ((n.id to p.name) in dataOut) p else p.copy(state = PortState.UNKNOWN) }
+        }
         for (n in nodes.values.sortedBy { it.column }) {
             val inputs = when (n.column) {
                 // A binding value is used as written, except for its `$(...)` event expressions (event.go 129-147).
-                BINDING -> { n.outputs.forEach { p -> p.expression?.let { raw[n.id to p.name] = it } }; continue }
+                BINDING -> {
+                    n.outputs.forEach { p -> p.expression?.let { raw[n.id to p.name] = it } }
+                    filledOut[n.id] = undeclared(n, n.outputs, TEMPLATE)
+                    continue
+                }
                 // Binding values by name over the defaults (event.go 111-160); `p.expression` is the default.
                 TEMPLATE, TARGET -> n.inputs.map { p ->
                     val bound = (n.id to p.name) in incoming
@@ -245,6 +254,7 @@ object TriggerGraphBuilder {
                     val state = when {
                         bound -> PortState.BOUND
                         p.expression != null -> PortState.DEFAULTED
+                        n.column == TEMPLATE -> PortState.NO_VALUE
                         else -> PortState.MISSING_REQUIRED
                     }
                     // A bound value arrives over the edge ("←"); a default is written here ("=").
@@ -260,7 +270,7 @@ object TriggerGraphBuilder {
                         raw[n.id to p.name] = v
                         if (v == written) p.copy(literal = ParamReplacements.shorten(v))
                         else p.copy(literal = ParamReplacements.shorten(v), derived = true, filled = v)
-                    }
+                    }.let { undeclared(n, it, TARGET) }
                 }
                 else -> continue
             }
@@ -269,7 +279,7 @@ object TriggerGraphBuilder {
         val out = nodes.values.map { n ->
             val inputs = filled[n.id] ?: n.inputs
             n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
-                outputs = if (n.passThrough) inputs else n.outputs)
+                outputs = if (n.passThrough) inputs else filledOut[n.id] ?: n.outputs)
         }
         return PipelineGraph(el, out, edges.toList())
     }

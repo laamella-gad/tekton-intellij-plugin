@@ -76,7 +76,7 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
             r.copy(points = listOf(start) + mids + end)
         }
         val band = finallyBand?.let { band ->
-            val fin = boxes.filter { (it.node as? TaskNode)?.isFinally == true }
+            val fin = boxes.filter { it.node.marker == Marker.FINALLY }
             if (fin.isEmpty()) band else {
                 val x1 = minOf(band.x, fin.minOf { it.x } - 14)
                 val y1 = minOf(band.y, fin.minOf { it.y } - 24)
@@ -111,15 +111,7 @@ object GraphLayouter {
     fun layout(original: PipelineGraph, opts: ViewOptions, measure: TextMeasure, m: Metrics = Metrics()): GraphLayout {
         val graph = untangle(original)
         // 1. Visible nodes and edges.
-        val visible = graph.nodes.filter { n ->
-            when (n) {
-                is TaskNode -> true
-                is PipelineParamsNode -> opts.pipelineParams && n.outputs.isNotEmpty()
-                is PipelineResultsNode -> opts.pipelineResults && n.inputs.isNotEmpty()
-                is PipelineWorkspacesNode -> opts.workspaces && n.outputs.isNotEmpty()
-                is ElementNode -> true
-            }
-        }
+        val visible = graph.nodes.filter { it.visible(opts) }
         val ids = visible.map { it.id }.toSet()
         val edges = graph.edges.filter { e ->
             e.from.node in ids && e.to.node in ids && (e.kind != EdgeKind.WORKSPACE || opts.workspaces)
@@ -127,15 +119,16 @@ object GraphLayouter {
 
         // 2. Columns.
         val stages = graph.stages()
-        val hasSources = visible.any { it is PipelineParamsNode || it is PipelineWorkspacesNode }
-        val shift = if (hasSources) 1 else 0
+        val shift = if (visible.any { it.placement == Placement.FIRST }) 1 else 0
         val column = HashMap<String, Int>()
         stages.forEachIndexed { i, s -> s.forEach { column[it.id] = i + shift } }
-        visible.filterIsInstance<PipelineParamsNode>().forEach { column[it.id] = 0 }
-        visible.filterIsInstance<PipelineWorkspacesNode>().forEach { column[it.id] = 0 }
-        visible.filterIsInstance<ElementNode>().forEach { column[it.id] = it.column }
         val lastTaskCol = stages.size - 1 + shift
-        visible.filterIsInstance<PipelineResultsNode>().forEach { column[it.id] = lastTaskCol + 1 }
+        for (n in visible) when (n.placement) {
+            Placement.FIRST -> column[n.id] = 0
+            Placement.LAST -> column[n.id] = lastTaskCol + 1
+            Placement.FIXED -> column[n.id] = n.column
+            Placement.STAGE -> {}
+        }
         val columnCount = (column.values.maxOrNull() ?: 0) + 1
 
         // 3. Node sizes (independent of position).
@@ -145,8 +138,7 @@ object GraphLayouter {
         val columns = List(columnCount) { ArrayList<Item>() }
         val itemOf = HashMap<String, NodeItem>()
         visible.forEachIndexed { i, n ->
-            val order = (n as? TaskNode)?.order ?: (n as? ElementNode)?.order ?: (if (n is PipelineWorkspacesNode) 100000 else -1)
-            val it = NodeItem(n, column[n.id]!!, if (order < 0) i else order)
+            val it = NodeItem(n, column[n.id]!!, if (n.order < 0) i else n.order)
             itemOf[n.id] = it
             columns[it.column] += it
         }
@@ -258,8 +250,8 @@ object GraphLayouter {
      */
     internal fun untangle(graph: PipelineGraph): PipelineGraph {
         val nodeIndex = graph.nodes.withIndex().associate { it.value.id to it.index }
-        val inIndex = graph.nodes.associate { n -> n.id to inputsOf(n).withIndex().associate { it.value.name to it.index } }
-        val wsIndex = graph.nodes.associate { n -> n.id to ((n as? TaskNode)?.workspaces ?: emptyList()).withIndex().associate { it.value.name to it.index } }
+        val inIndex = graph.nodes.associate { n -> n.id to n.inputs.withIndex().associate { it.value.name to it.index } }
+        val wsIndex = graph.nodes.associate { n -> n.id to n.workspaces.withIndex().associate { it.value.name to it.index } }
         fun reorder(id: String, ports: List<Port>, workspaces: Boolean): List<Port> {
             val index = if (workspaces) wsIndex else inIndex
             val keys = ports.associate { p ->
@@ -276,13 +268,9 @@ object GraphLayouter {
             slots.forEachIndexed { i, slot -> out[slot] = sorted[i] }
             return out
         }
+        // A pass-through node's outputs are its inputs: they keep the input order.
         return graph.copy(nodes = graph.nodes.map { n ->
-            when (n) {
-                is TaskNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = false))
-                is PipelineParamsNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = false))
-                is PipelineWorkspacesNode -> n.copy(outputs = reorder(n.id, n.outputs, workspaces = true))
-                else -> n
-            }
+            if (n.passThrough || n.outputs.isEmpty()) n else n.withOutputs(reorder(n.id, n.outputs, n.outputsAreWorkspaces))
         })
     }
 
@@ -291,28 +279,11 @@ object GraphLayouter {
         else edges.groupBy { Triple(if (it.kind == EdgeKind.RUN_AFTER) 0 else if (it.kind == EdgeKind.WORKSPACE) 2 else 1, it.from.node, it.to.node) }
             .values.toList()
 
-    private fun inputsOf(n: Node): List<Port> = when (n) {
-        is TaskNode -> n.inputs
-        is PipelineResultsNode -> n.inputs
-        is ElementNode -> n.inputs
-        else -> emptyList()
-    }
+    private fun linesOf(n: Node, opts: ViewOptions) = if (opts.collapse) 0 else n.lines.size
 
-    private fun passThrough(n: Node) = n is ElementNode && n.passThrough
+    private fun wsOf(n: Node, opts: ViewOptions): List<Port> = if (opts.workspaces) n.workspaces else emptyList()
 
-    private fun linesOf(n: Node, opts: ViewOptions) = if (n is ElementNode && !opts.collapse) n.lines.size else 0
-
-    private fun outputsOf(n: Node): List<Port> = when (n) {
-        is TaskNode -> n.outputs
-        is PipelineParamsNode -> n.outputs
-        is PipelineWorkspacesNode -> n.outputs
-        is ElementNode -> n.outputs
-        else -> emptyList()
-    }
-
-    private fun wsOf(n: Node, opts: ViewOptions): List<Port> = if (opts.workspaces && n is TaskNode) n.workspaces else emptyList()
-
-    private fun rows(n: Node, opts: ViewOptions) = maxOf(inputsOf(n).size, outputsOf(n).size)
+    private fun rows(n: Node, opts: ViewOptions) = maxOf(n.inputs.size, n.outputs.size)
 
     /** Row index of a port (data rows first, workspace rows after the workspace label). */
     private fun portRowIndex(n: Node, port: String, out: Boolean, ws: Boolean, opts: ViewOptions): Int {
@@ -320,7 +291,7 @@ object GraphLayouter {
             val i = wsOf(n, opts).indexOfFirst { it.name == port }
             return if (i < 0) -1 else rows(n, opts) + i // label space approximated in anchor()
         }
-        val list = if (out) outputsOf(n) else inputsOf(n)
+        val list = if (out) n.outputs else n.inputs
         return list.indexOfFirst { it.name == port }
     }
 
@@ -333,28 +304,30 @@ object GraphLayouter {
     }
 
     /**
-     * Pipeline params show the value they start with: the default, or what the PipelineRun passes.
-     * Trigger bindings show what they take from the event (`$(body.x)`).
+     * The value beside an input port, or beside an output port of a node where values start (pipeline
+     * params: the default or what the PipelineRun passes; bindings: what they take from the event).
+     * A port with no value at all, not even a reference, shows that it has no default.
      */
-    private fun outValueText(n: Node, p: Port, opts: ViewOptions, m: Metrics): String? = when {
+    private fun shownValue(p: Port, opts: ViewOptions, m: Metrics): String? = when {
         !opts.literals -> null
-        n is PipelineParamsNode -> valueText(p, opts, m) ?: "= (no default)"
-        n is ElementNode && !n.passThrough -> valueText(p, opts, m)
-        else -> null
+        else -> valueText(p, opts, m) ?: if (p.expression == null && p.state != PortState.UNKNOWN) "= (no default)" else null
     }
+
+    private fun outValueText(n: Node, p: Port, opts: ViewOptions, m: Metrics): String? =
+        if (n.outputValues) shownValue(p, opts, m) else null
 
     private fun size(n: Node, opts: ViewOptions, measure: TextMeasure, m: Metrics): Pair<Int, Int> {
         val sub = subtitle(n)
         var w = maxOf(m.minNodeWidth, measure.width(boxTitle(n), true) + 56, measure.width(sub, false) + 40)
         if (opts.collapse) return w to m.header
-        if (n is ElementNode) n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
-        val ins = inputsOf(n)
-        val outs = outputsOf(n)
+        n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
+        val ins = n.inputs
+        val outs = n.outputs
         for (i in 0 until maxOf(ins.size, outs.size)) {
             val inW = ins.getOrNull(i)?.let { p ->
-                measure.width(p.name, false) + (valueText(p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
+                measure.width(p.name, false) + (shownValue(p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
             } ?: 0
-            val outW = outs.getOrNull(i)?.takeIf { !passThrough(n) }?.let { p ->
+            val outW = outs.getOrNull(i)?.takeIf { !n.passThrough }?.let { p ->
                 measure.width(p.name, false) + (outValueText(n, p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
             } ?: 0
             w = maxOf(w, inW + outW + 2 * m.portPad + 24)
@@ -371,32 +344,24 @@ object GraphLayouter {
      * The title drawn in a box: references left in a task's displayName (run-time values such as results
      * or context) are shortened to `$(…)`, since they can be long; the info panel shows them in full.
      */
-    fun boxTitle(n: Node): String =
-        if (n is TaskNode && n.displayName != null) ParamReplacements.shorten(n.displayName) else n.title
+    fun boxTitle(n: Node): String = n.boxTitle
 
-    fun subtitle(n: Node): String = when (n) {
-        is TaskNode -> (if (n.displayName != null) n.task.name + " " else "") + when {
-            n.isCustom -> n.task.target.display()
-            else -> "→ " + n.task.target.display()
-        }
-        is ElementNode -> n.kind
-        else -> ""
-    }
+    fun subtitle(n: Node): String = n.subtitle
 
     private fun box(n: Node, column: Int, x: Int, y: Int, w: Int, h: Int, opts: ViewOptions, measure: TextMeasure, m: Metrics): NodeBox {
         if (opts.collapse) return NodeBox(n, column, x, y, w, m.header, emptyList(), null)
         val ports = ArrayList<PortBox>()
         // An element's text lines come first, its port rows after them.
         val first = y + m.header + linesOf(n, opts) * m.row
-        inputsOf(n).forEachIndexed { i, p ->
+        n.inputs.forEachIndexed { i, p ->
             val top = first + i * m.row
-            ports += PortBox(p, PortSide.IN, false, x, top + m.row / 2, top, p.name, valueText(p, opts, m))
+            ports += PortBox(p, PortSide.IN, false, x, top + m.row / 2, top, p.name, shownValue(p, opts, m))
         }
-        outputsOf(n).forEachIndexed { i, p ->
+        n.outputs.forEachIndexed { i, p ->
             val top = first + i * m.row
             // A pass-through row shows its name once, on the input side.
-            val label = if (passThrough(n)) "" else p.name
-            ports += PortBox(p, PortSide.OUT, n is PipelineWorkspacesNode, x + w, top + m.row / 2, top, label, outValueText(n, p, opts, m))
+            val label = if (n.passThrough) "" else p.name
+            ports += PortBox(p, PortSide.OUT, n.outputsAreWorkspaces, x + w, top + m.row / 2, top, label, outValueText(n, p, opts, m))
         }
         val ws = wsOf(n, opts)
         var wsLabelY: Int? = null

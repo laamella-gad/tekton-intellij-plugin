@@ -522,7 +522,9 @@ the expression).
 results*, *Workspaces* and *Collapse nodes* off. Toggle state is stored per project (workspace
 state): changing a toggle makes it the default for graph windows opened afterwards. Collapse is
 never switched on automatically, whatever the pipeline size.
-- *Pipeline params*: source node at the far left, one output port per pipeline param.
+- *Pipeline params*: source node at the far left, one output port per pipeline param, showing its
+  default (`= main`), what the PipelineRun passes (`← main`: it comes from outside, like a filled-in
+  value), or `= (no default)`.
 - *Pipeline results*: sink node at the far right, fed by `$(tasks.t.results.r)`.
 - *Workspaces*: workspace ports in a separate section at the bottom of each node, fed from a
   *Pipeline workspaces* source node. Two writers on one workspace without ordering get the
@@ -601,6 +603,15 @@ the node tooltip).
 - Graph tabs exist for Pipelines and PipelineRuns (TriggerTemplates, showing the graph of the
   embedded PipelineRun's pipeline, are planned). The caret in a Task selects the nodes using it.
 - Source toggle: plain files vs a selected kustomize root (rendered).
+
+**One node model:** every box, in this view and the EventListener view (§8.4), is read through the
+same `Node` properties: input/output/workspace ports, text lines, title, subtitle, marker colour,
+dashed (unresolved, custom, synthetic), lint findings, placement. Layout, painter and info panel never
+ask which kind a node is, so the kinds look and behave alike; only the builders differ. The badge is
+the worst of: the lint findings in the node's YAML (by span, as in §8.4; for a task its PipelineTask
+entry), ✖ for a required value not passed (Tekton rejects it), ▲ for a value passed but not
+declared where it goes, or with no value that Tekton accepts. A port with no value at all shows
+`= (no default)`, on any node.
 
 **Rendering:** colors from `JBColor` / the editor color scheme so light and dark themes work;
 `Graphics2D` with antialiasing; HiDPI via `JBUI.scale`. No issue list in the tool window: issues
@@ -681,13 +692,17 @@ how an event's values travel (sketch shows headers only):
     param of the same name (`resolveBindingsToParams`, tektoncd-triggers `pkg/template/resource.go`
     75-114, merges all bindings' params; `applyEventValuesToParams`, `pkg/template/event.go` 111-160,
     puts them over the template defaults by name). The port is bound, defaulted (default shown), or
-    missing (no default, no binding: Triggers logs it and leaves `$(tt.params.x)` in, `pkg/sink/sink.go`
-    443-445);
+    without value (no default, no binding: Triggers logs it and leaves `$(tt.params.x)` in, `pkg/sink/sink.go`
+    443-445; a warning, `PortState.NO_VALUE`). A binding param the template does not declare is kept
+    unused (`event.go` 119-160): a warning, struck through as an undeclared task param;
   - `$(tt.params.x)` is replaced as text anywhere in a resource template (`applyParamToResourceTemplate`,
     `resource.go` 135-153): a use in a run param's value links to that run param port, any other use
     (name, labels, ...) to the run's header;
   - a run param feeds the Pipeline/Task param of the same name; the Pipeline/Task shows its declared
-    params, as bound, defaulted or missing over all runs that use it.
+    params, as bound, defaulted or missing over all runs that use it. A run param the resolved
+    Pipeline/Task does not declare is ignored by Tekton ("Extra Parameters are allowed",
+    tektoncd-pipeline `pkg/reconciler/pipelinerun/resources/validate_params.go:55`;
+    `pkg/reconciler/taskrun/validate_taskrun.go:85`): a warning.
   Header edges are never dropped, also where data edges link the same nodes (as runAfter in §8.1).
 - Values known before the event are filled in along the chain and shown with `←` (as in §8.1): a
   binding value is used as written apart from its `$(...)` event expressions (`event.go` 129-147),
@@ -703,8 +718,7 @@ how an event's values travel (sketch shows headers only):
   Double-click / Enter / F4: navigate to the YAML.
 
 Implementation: the nodes are `ElementNode`s (a kind, a title, text lines, ports, a fixed column) in a
-`PipelineGraph` whose root is the EventListener, so `GraphLayouter` and `GraphComponent` serve both
-views; header edges are `EdgeKind.TRIGGER`, port edges `EdgeKind.DATA`. Empty columns are dropped. Inline bindings of
+`PipelineGraph` whose root is the EventListener; they are drawn through the one node model of §8.1; header edges are `EdgeKind.TRIGGER`, port edges `EdgeKind.DATA`. Empty columns are dropped. Inline bindings of
 one trigger form one *(inline bindings)* node; a referenced binding, template, Trigger or Pipeline is
 one node per resource. A trigger without bindings links straight to its template. Each lint finding
 of the shown files goes to the node with the smallest YAML span around it (the entry in the

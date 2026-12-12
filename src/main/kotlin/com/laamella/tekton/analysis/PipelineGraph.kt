@@ -2,7 +2,11 @@ package com.laamella.tekton.analysis
 
 import com.laamella.tekton.model.*
 
-enum class PortState { BOUND, DEFAULTED, MISSING_REQUIRED, UNKNOWN, UNUSED, MATRIX }
+/**
+ * [MISSING_REQUIRED]: no value, which Tekton rejects. [NO_VALUE]: no value, which is accepted: a TriggerTemplate
+ * param with neither default nor binding stays `$(tt.params.x)` and Triggers only logs it (sink.go 443-445).
+ */
+enum class PortState { BOUND, DEFAULTED, MISSING_REQUIRED, NO_VALUE, UNKNOWN, UNUSED, MATRIX }
 
 data class Port(
     val name: String,
@@ -22,10 +26,81 @@ data class Port(
     val filled: String? = null,
 )
 
+/** The colour of a node's header marker. */
+enum class Marker { DATA, FINALLY, WORKSPACE, PIPELINE }
+
+/** Where the layout puts a node: by task stages, before or after them, or in the builder's [Node.column]. */
+enum class Placement { STAGE, FIRST, LAST, FIXED }
+
+/**
+ * A box of the graph. The layout, painter and info panel read only these properties, so every kind of
+ * node is drawn and explained the same way; the kinds differ only in what their builder fills in.
+ */
 sealed interface Node {
     val id: String
     val title: String
     val source: SourceRef?
+    /** Ports on the left: values coming in. */
+    val inputs: List<Port> get() = emptyList()
+    /** Ports on the right: values going out. */
+    val outputs: List<Port> get() = emptyList()
+    /** Workspace rows on the left, shown with the Workspaces toggle. */
+    val workspaces: List<Port> get() = emptyList()
+    /** The [outputs] are workspaces: their edges are of kind WORKSPACE. */
+    val outputsAreWorkspaces: Boolean get() = false
+    /** The [outputs] show their values: the node is where values start (pipeline params, bindings). */
+    val outputValues: Boolean get() = false
+    /** Each param is one row with a port on both sides; [inputs] and [outputs] are the same params. */
+    val passThrough: Boolean get() = false
+    /** Text lines between the header and the ports (interceptors, selectors). */
+    val lines: List<String> get() = emptyList()
+    /** The title in the box: run-time references shortened to `$(…)`. */
+    val boxTitle: String get() = title
+    val subtitle: String get() = ""
+    /** What "Go to …" calls the YAML at [source]. */
+    val kindLabel: String
+    /** The Task/Pipeline/... this node stands for, when it resolved. */
+    val resolved: TektonResource? get() = null
+    /** Where "Go to Definition" goes, when that is not [source] itself. */
+    val definition: SourceRef? get() = null
+    val marker: Marker get() = Marker.DATA
+    /** Not a resource of its own (pipeline params, results, workspaces): drawn filled grey and dashed. */
+    val synthetic: Boolean get() = false
+    /** Drawn dashed: unresolved, or not checked (custom tasks). */
+    val dashed: Boolean get() = synthetic || unresolved
+    val unresolved: Boolean get() = false
+    /** Unresolved because the resolver is still fetching it. */
+    val pending: Boolean get() = false
+    /** Lint findings located in the YAML this node stands for. */
+    val issues: List<Finding> get() = emptyList()
+    /** YAML order, to break ties in the layout; -1 for none. */
+    val order: Int get() = -1
+    val placement: Placement get() = Placement.STAGE
+    /** The column for [Placement.FIXED]. */
+    val column: Int get() = 0
+    /** Shown with these view options. */
+    fun visible(opts: ViewOptions): Boolean = true
+
+    /** This node with its [outputs] reordered by the layout. */
+    fun withOutputs(outputs: List<Port>): Node
+
+    /** The worst problem: lint findings, a required value not passed (Tekton rejects it), a value nobody declares. */
+    val severity: Severity?
+        get() {
+            val ports = inputs + outputs + workspaces
+            return listOfNotNull(
+                issues.minByOrNull { it.severity.ordinal }?.severity,
+                Severity.ERROR.takeIf { ports.any { it.state == PortState.MISSING_REQUIRED } },
+                Severity.WARNING.takeIf { ports.any { it.state == PortState.UNKNOWN || it.state == PortState.NO_VALUE } },
+            ).minByOrNull { it.ordinal }
+        }
+
+    /** The port a selection points at. */
+    fun port(name: String, side: PortSide, workspace: Boolean): Port? = when {
+        workspace && side == PortSide.IN -> workspaces
+        side == PortSide.IN -> inputs
+        else -> outputs
+    }.firstOrNull { it.name == name }
 }
 
 data class TaskNode(
@@ -33,42 +108,74 @@ data class TaskNode(
     val task: PipelineTask,
     val isFinally: Boolean,
     /** The Task / Pipeline the PipelineTask points at, null if unresolved or custom. */
-    val resolved: TektonResource?,
-    val inputs: List<Port>,
-    val outputs: List<Port>,
-    val workspaces: List<Port>,
+    override val resolved: TektonResource?,
+    override val inputs: List<Port>,
+    override val outputs: List<Port>,
+    override val workspaces: List<Port>,
     /** YAML order, used to break ties in the layout. */
-    val order: Int,
+    override val order: Int,
     /** Why the ref did not resolve, when the resolver says. */
     val why: Unresolved? = null,
     /** Task sources shadowed by the one [resolved] came from. */
     val alsoIn: List<String> = emptyList(),
     /** The name Tekton shows for this task's run, as far as known statically ([DisplayNames]). */
     val displayName: String? = null,
+    override val issues: List<Finding> = emptyList(),
 ) : Node {
     override val title get() = displayName ?: task.name
     override val source get() = task.nameSource
     val isCustom get() = task.target is TaskTarget.Custom
     val isUnresolved get() = resolved == null && (task.target is TaskTarget.TaskByRef || task.target is TaskTarget.PipelineByRef)
+    override val unresolved get() = isUnresolved
+    override val pending get() = isUnresolved && why == Unresolved.Pending
+    override val dashed get() = isUnresolved || isCustom
+    override val marker get() = if (isFinally) Marker.FINALLY else Marker.DATA
+    override val kindLabel get() = "PipelineTask"
+    /** An embedded taskSpec is the PipelineTask itself; a PaC-inlined task lives in its own file. */
+    override val definition: SourceRef?
+        get() = resolved?.nameSource?.takeIf { (task.target as? TaskTarget.InlineTask)?.let { it.origin != null } ?: true }
+    override val boxTitle get() = displayName?.let(ParamReplacements::shorten) ?: title
+    override val subtitle get() = (if (displayName != null) task.name + " " else "") +
+        (if (isCustom) task.target.display() else "→ " + task.target.display())
+    override fun withOutputs(outputs: List<Port>) = copy(outputs = outputs)
 }
 
-data class PipelineParamsNode(override val outputs: List<Port>, override val source: SourceRef?) : Node, HasOutputs {
+data class PipelineParamsNode(override val outputs: List<Port>, override val source: SourceRef?) : Node {
     override val id get() = PARAMS
     override val title get() = "Pipeline params"
+    override val kindLabel get() = "Pipeline"
+    override val synthetic get() = true
+    override val marker get() = Marker.PIPELINE
+    override val outputValues get() = true
+    override val placement get() = Placement.FIRST
+    override fun visible(opts: ViewOptions) = opts.pipelineParams && outputs.isNotEmpty()
+    override fun withOutputs(outputs: List<Port>) = copy(outputs = outputs)
 }
 
-data class PipelineResultsNode(override val inputs: List<Port>, override val source: SourceRef?) : Node, HasInputs {
+data class PipelineResultsNode(override val inputs: List<Port>, override val source: SourceRef?) : Node {
     override val id get() = RESULTS
     override val title get() = "Pipeline results"
+    override val kindLabel get() = "Pipeline"
+    override val synthetic get() = true
+    override val marker get() = Marker.PIPELINE
+    override val placement get() = Placement.LAST
+    override fun visible(opts: ViewOptions) = opts.pipelineResults && inputs.isNotEmpty()
+    override fun withOutputs(outputs: List<Port>) = this
 }
 
-data class PipelineWorkspacesNode(override val outputs: List<Port>, override val source: SourceRef?) : Node, HasOutputs {
+data class PipelineWorkspacesNode(override val outputs: List<Port>, override val source: SourceRef?) : Node {
     override val id get() = WORKSPACES
     override val title get() = "Pipeline workspaces"
+    override val kindLabel get() = "Pipeline"
+    override val synthetic get() = true
+    override val marker get() = Marker.WORKSPACE
+    override val outputsAreWorkspaces get() = true
+    override val placement get() = Placement.FIRST
+    /** After the params node in its column. */
+    override val order get() = 100000
+    override fun visible(opts: ViewOptions) = opts.workspaces && outputs.isNotEmpty()
+    override fun withOutputs(outputs: List<Port>) = copy(outputs = outputs)
 }
-
-interface HasOutputs { val outputs: List<Port> }
-interface HasInputs { val inputs: List<Port> }
 
 const val PARAMS = "\$params"
 const val RESULTS = "\$results"
@@ -125,7 +232,9 @@ object GraphBuilder {
     /** Params whose values may hold refs: `params`, `matrix.params`, `matrix.include[].params`. */
     private fun valueParams(pt: PipelineTask) = pt.params + (pt.matrix?.params ?: emptyList()) + (pt.matrix?.include ?: emptyList())
 
-    fun build(pipeline: Pipeline, resolver: TaskResolver): PipelineGraph {
+    /** [findings]: lint findings, shown on the task whose YAML holds them. */
+    fun build(pipeline: Pipeline, resolver: TaskResolver, findings: List<Finding> = emptyList()): PipelineGraph {
+        val issues = Findings.byNode(pipeline.allTasks.associate { it.name to listOf(it.source) }, findings)
         val edges = ArrayList<Edge>()
         val all = pipeline.allTasks
         val taskNames = all.map { it.name }.toSet()
@@ -276,7 +385,7 @@ object GraphBuilder {
             val why = if (resolved == null && ref != null) resolver.whyNot(ref, pt.target is TaskTarget.PipelineByRef) else null
             val alsoIn = if (resolved != null && ref != null) resolver.alsoIn(ref, pt.target is TaskTarget.PipelineByRef, resolved) else emptyList()
             nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index, why, alsoIn,
-                DisplayNames.of(pt, pipeline.params))
+                DisplayNames.of(pt, pipeline.params), issues[pt.name]?.distinct() ?: emptyList())
 
             // Edges into this task.
             valueParams(pt).forEach { addValueEdges(it.value, PortRef(pt.name, it.name)) }
@@ -316,8 +425,9 @@ object GraphBuilder {
         // Pipeline params / results / workspaces nodes.
         val usedParams = edges.filter { it.from.node == PARAMS }.mapNotNull { it.from.port }.toSet()
         nodes.add(0, PipelineParamsNode(pipeline.params.map {
+            // A value the PipelineRun passes comes from outside, like a filled-in value: "←" (design §8.1).
             Port(it.name, it.type, if (it.name in usedParams) PortState.BOUND else PortState.UNUSED,
-                it.default?.display(), it.default?.display(), it.source)
+                it.default?.display(), it.default?.display(), it.source, derived = it.fromRun)
         }, pipeline.nameSource))
         val usedWs = edges.filter { it.from.node == WORKSPACES }.mapNotNull { it.from.port }.toSet()
         nodes.add(1, PipelineWorkspacesNode(pipeline.workspaces.map {

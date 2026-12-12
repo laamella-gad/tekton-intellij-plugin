@@ -1,5 +1,6 @@
 package com.laamella.tekton.ide
 
+import com.laamella.tekton.analysis.Finding
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -72,8 +73,9 @@ object TektonModel {
         })
     }
 
+    /** The pipeline graph, with the lint findings of the pipeline's file as badges. Read action required. */
     fun graph(project: Project, pipeline: Pipeline, context: PsiFile?): PipelineGraph =
-        GraphBuilder.build(pipeline, resolver(project, context))
+        GraphBuilder.build(pipeline, resolver(project, context), findings(project, listOf(pipeline.source.file)))
 
     /**
      * The EventListener view (design §8.4), with the lint findings of every file it shows as badges.
@@ -84,13 +86,16 @@ object TektonModel {
         val triggers = TektonResourceIndex.all(project, setOf("Trigger")).map { it.resource }.filterIsInstance<Trigger>()
             .ifEmpty { (context as? YAMLFile)?.let { f -> PsiLoader.load(f).map { it.resource }.filterIsInstance<Trigger>() } ?: emptyList() }
         val bare = TriggerGraphBuilder.build(el, resolver, triggers, emptyList())
-        val files = (bare.nodes.mapNotNull { it.source?.file } + el.source.file).distinct()
+        val files = bare.nodes.mapNotNull { it.source?.file } + el.source.file
+        return TriggerGraphBuilder.build(el, resolver, triggers, findings(project, files))
+    }
+
+    private fun findings(project: Project, files: List<String>): List<Finding> {
         val psi = com.intellij.psi.PsiManager.getInstance(project)
-        val findings = files.flatMap { url ->
+        return files.distinct().flatMap { url ->
             val vf = VirtualFileManager.getInstance().findFileByUrl(url) ?: return@flatMap emptyList()
             (psi.findFile(vf) as? YAMLFile)?.let { TektonLint.findings(it) } ?: emptyList()
         }
-        return TriggerGraphBuilder.build(el, resolver, triggers, findings)
     }
 
     fun navigate(project: Project, src: SourceRef?, focus: Boolean = true) {

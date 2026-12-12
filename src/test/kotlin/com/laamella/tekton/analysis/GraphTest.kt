@@ -369,7 +369,8 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals("8", params.outputs.single { it.name == "workers" }.literal)
         val layout = GraphLayouter.layout(TektonModel.graph(project, p, run), ViewOptions(), { t, _ -> t.length * 7 })
         val values = layout.nodes.single { it.node is PipelineParamsNode }.ports.associate { it.label to it.value }
-        assertEquals("= 8", values["workers"])
+        // A value the run passes comes from outside, like any filled-in value.
+        assertEquals("← 8", values["workers"])
         assertEquals("= (no default)", values["snapshot"])
     }
 
