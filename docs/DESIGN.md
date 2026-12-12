@@ -602,6 +602,9 @@ the node tooltip).
   to the first one.
 - Graph tabs exist for Pipelines and PipelineRuns (TriggerTemplates, showing the graph of the
   embedded PipelineRun's pipeline, are planned). The caret in a Task selects the nodes using it.
+  Graph tabs survive a restart: their files live in a read-only `tekton-graph://` file system whose
+  URL holds the kind, name, YAML file URL and tab title, since the IDE reopens tabs by URL. A tab whose
+  YAML file is gone is not reopened.
 - Source toggle: plain files vs a selected kustomize root (rendered).
 
 **One node model:** every box, in this view and the EventListener view (§8.4), is read through the
@@ -816,6 +819,7 @@ Rule severities: native inspection profile (no custom UI).
 | Graph interaction | Click port pins the value trace, hover shows a tooltip, double-click navigates to YAML |
 | Toolbar toggle icons | Built-in platform icons, so they follow themes: params `Nodes.Parameter`, results `General.Export`, workspaces `Nodes.Folder`, literal values `Debugger.Value`, collapse `Actions.Collapseall` |
 | S-rules checked against Tekton's source | Each structural check was audited against tektoncd/pipeline and tektoncd/triggers (validation webhooks and reconcilers). Error means Tekton rejects it or the run fails; checks Tekton does not make (undeclared workspace refs, duplicate results) are warnings; feature-flag-gated features (Pipelines-in-Pipelines, CEL `when`) are warnings naming the flag |
+| Restorable graph tabs | A small `VirtualFileSystem` (`tekton-graph://`) instead of `LightVirtualFile`'s `mock://`, which the IDE cannot resolve when it reopens last session's tabs; the URL carries everything needed, so nothing is stored elsewhere |
 | EventListener view | Reuses the pipeline graph's layout and painter with `ElementNode`s, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |

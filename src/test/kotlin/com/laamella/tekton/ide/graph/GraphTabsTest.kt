@@ -70,6 +70,26 @@ class GraphTabsTest : BasePlatformTestCase() {
         }
     }
 
+    // The IDE reopens last session's tabs by URL (EditorsSplitters.resolveFileOrLogError); a mock:// URL never resolved.
+    fun testGraphTabsCanBeFoundAgainByUrl() {
+        val yaml = myFixture.addFileToProject("dir/p q.yaml", pipeline("p")).virtualFile
+        val target = GraphTarget("Pipeline", "p", yaml.url)
+        val file = TektonGraphFileSystem.getInstance().fileFor(target, "p · dir", "My & Pipeline?")
+        val vfm = com.intellij.openapi.vfs.VirtualFileManager.getInstance()
+        assertTrue(file.url, file.url.startsWith("tekton-graph://"))
+        assertSame(file, vfm.findFileByUrl(file.url))
+        assertSame(file, TektonGraphFileSystem.getInstance().fileFor(target))
+
+        // After a restart nothing is cached: the URL alone gives the tab back.
+        val again = TektonGraphFileSystem().findFileByPath(file.path) as TektonGraphFile
+        assertEquals(target, again.target)
+        assertEquals("p · dir", again.name)
+        assertEquals("My & Pipeline?", again.displayName)
+
+        com.intellij.openapi.application.WriteAction.run<Exception> { yaml.delete(this) }
+        assertNull(TektonGraphFileSystem().findFileByPath(file.path))
+    }
+
     fun testSameNamedPipelinesGetTheirVersionInTheTitle() {
         val urls = listOf("0.1", "0.2", "0.3").map { myFixture.addFileToProject("task/check/$it/tests/p.yaml", pipeline("check")).virtualFile.url }
         val other = myFixture.addFileToProject("unique.yaml", pipeline("unique")).virtualFile.url

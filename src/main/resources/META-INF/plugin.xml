@@ -24,6 +24,7 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <fileBasedIndex implementation="com.laamella.tekton.loader.TektonResourceIndex"/>
+        <virtualFileSystem key="tekton-graph" implementationClass="com.laamella.tekton.ide.graph.TektonGraphFileSystem"/>
         <fileEditorProvider implementation="com.laamella.tekton.ide.graph.TektonGraphEditorProvider"/>
         <fileEditorProvider implementation="com.laamella.tekton.ide.graph.TektonSplitEditorProvider"/>
         <editorTabTitleProvider implementation="com.laamella.tekton.ide.graph.TektonGraphTabTitleProvider"/>
