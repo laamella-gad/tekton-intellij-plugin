@@ -768,6 +768,23 @@ selection uses `matchLabels` only (an empty selector selects every Trigger in th
 `matchExpressions` and `namespaceSelector` are ignored). Of the view toggles *Collapse Nodes* (hides the text lines
 and ports) and *Literal Values* apply.
 
+### 8.5 Where a Task or StepAction is used
+
+A Task, ClusterTask or StepAction has no graph of its own (a single node adds little; a graph of its
+steps may come later). Its `kind:` key gets a "used by" gutter icon instead
+(`ide/usages/UsagesLineMarkerProvider.kt`). A click searches the project and lists the users:
+
+- pipeline tasks with a `taskRef`, in Pipelines, PipelineRun `pipelineSpec`s, embedded
+  `pipelineSpec`s and TriggerTemplate PipelineRuns;
+- TaskRuns with a `taskRef`, also in TriggerTemplates;
+- for a StepAction: steps with a `ref`, in Tasks and embedded `taskSpec`s.
+
+A ref counts only when it resolves to this resource the way the graph resolves it (§6.2, from the
+ref's own file), so a same-named copy elsewhere is not counted. Remote (resolver) refs are not
+searched. The search runs on click, not while highlighting, so the icon shows no count. Choosing a
+user goes to its ref in the YAML; Alt+click or Alt+Enter opens the graph of its top-level Pipeline or
+PipelineRun with that task selected.
+
 ## 9. Settings
 
 Project level (`.idea/tekton-viewer.xml`, shareable via VCS):

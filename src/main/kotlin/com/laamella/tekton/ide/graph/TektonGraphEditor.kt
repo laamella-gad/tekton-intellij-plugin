@@ -129,14 +129,18 @@ class TektonGraphTabTitleProvider : EditorTabTitleProvider, DumbAware {
 /** Opens graph tabs: one per Pipeline, PipelineRun or trigger resource. */
 @Service(Service.Level.PROJECT)
 class TektonGraphService(private val project: Project) {
-    /** Opens the tab of [target], or focuses it when it is already open. */
-    fun open(target: GraphTarget) {
+    /** Opens the tab of [target], or focuses it when it is already open; then selects the node [select], if given. */
+    fun open(target: GraphTarget, select: String? = null) {
+        fun show(file: TektonGraphFile) {
+            val editors = FileEditorManager.getInstance(project).openFile(file, true)
+            select?.let { id -> editors.filterIsInstance<TektonGraphEditor>().forEach { it.panel.selectNode(id) } }
+        }
         val open = FileEditorManager.getInstance(project).openFiles.filterIsInstance<TektonGraphFile>().firstOrNull { it.target == target }
-        open?.let { FileEditorManager.getInstance(project).openFile(it, true); return }
+        open?.let { show(it); return }
         ReadAction.nonBlocking<Pair<String, String?>> { titleOf(target) to displayNameOf(target) }
             .inSmartMode(project).expireWith(project)
             .finishOnUiThread(ModalityState.nonModal()) { (title, displayName) ->
-                FileEditorManager.getInstance(project).openFile(TektonGraphFileSystem.getInstance().fileFor(target, title, displayName), true)
+                show(TektonGraphFileSystem.getInstance().fileFor(target, title, displayName))
             }.submit(AppExecutorUtil.getAppExecutorService())
     }
 

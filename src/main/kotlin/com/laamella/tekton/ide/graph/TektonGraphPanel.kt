@@ -168,6 +168,15 @@ class TektonGraphPanel(
 
     private fun keyOf(target: GraphTarget): String = "${target.fileUrl}#${target.kind}/${target.name}"
 
+    /** A node to select once the graph that has it is shown. */
+    private var pendingNode: String? = null
+
+    /** Selects node [id] now, or after the graph is built when it is not shown yet. */
+    @com.intellij.util.concurrency.annotations.RequiresEdt
+    fun selectNode(id: String) {
+        if (graph.graph?.node(id) != null) graph.select(Selection.OfNode(id)) else pendingNode = id
+    }
+
     private fun rebuild(keepSelection: Boolean) {
         val wanted = target
         ReadAction.nonBlocking<Pair<GraphTarget, PipelineGraph?>?> {
@@ -195,6 +204,7 @@ class TektonGraphPanel(
             graphKey = key
             graph.setGraph(result?.second, keepSelection && shown == wanted, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap())
             if (!keepSelection || shown != wanted) info.text = "<html>${InfoText.HINT}</html>"
+            pendingNode?.let { id -> if (result?.second?.node(id) != null) { pendingNode = null; graph.select(Selection.OfNode(id)) } }
         }.submit(AppExecutorUtil.getAppExecutorService())
     }
 
