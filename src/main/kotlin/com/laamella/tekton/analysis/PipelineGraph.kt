@@ -16,6 +16,8 @@ data class Port(
     val source: SourceRef?,
     /** True for results of unresolved tasks that are only known from downstream references. */
     val inferred: Boolean = false,
+    /** [literal] is the value with pipeline params filled in, not the text as written. */
+    val derived: Boolean = false,
 )
 
 sealed interface Node {
@@ -125,6 +127,7 @@ object GraphBuilder {
         val edges = ArrayList<Edge>()
         val all = pipeline.allTasks
         val taskNames = all.map { it.name }.toSet()
+        val replacements = ParamReplacements.pipeline(pipeline.params)
 
         // Which results are referenced anywhere (for UNUSED and for inferred ports of unresolved tasks).
         val referencedResults = LinkedHashMap<String, LinkedHashSet<String>>()
@@ -184,8 +187,11 @@ object GraphBuilder {
             // the PipelineTask does not pass, and that value wins over the spec's own default.
             val propagatedParams = if (embedded) pipelineParams.filter { it !in passed && it !in matrix }.toSet() else emptySet()
 
-            fun boundPort(p: ParamValue, type: ParamType?, state: PortState) =
-                Port(p.name, type, state, literalOf(p.value), p.value.display(), p.source)
+            fun boundPort(p: ParamValue, type: ParamType?, state: PortState): Port {
+                literalOf(p.value)?.let { return Port(p.name, type, state, it, p.value.display(), p.source) }
+                val filled = derivedOf(p.value, replacements)
+                return Port(p.name, type, state, filled, p.value.display(), p.source, derived = filled != null)
+            }
 
             val inputs = ArrayList<Port>()
             if (declParams != null) {
@@ -328,6 +334,16 @@ object GraphBuilder {
             nodes[0] = paramsNode.copy(outputs = paramsNode.outputs + missing.map { Port(it, null, PortState.UNKNOWN, null, null, null) })
         }
         return PipelineGraph(pipeline, nodes, edges)
+    }
+
+    /**
+     * The value with pipeline params filled in as Tekton does before the run (`replaceVariablesInPipelineTasks`,
+     * `apply.go` 553-556, for every pipeline task's params), the references left shortened to `$(…)`;
+     * null when no pipeline param got filled in.
+     */
+    private fun derivedOf(v: Value, r: ParamReplacements.Replacements): String? {
+        val filled = ParamReplacements.apply(v, r)
+        return if (filled == v) null else ParamReplacements.shorten(filled.display())
     }
 
     /** The value to show inline: the text if it contains no param/result reference, else null. */

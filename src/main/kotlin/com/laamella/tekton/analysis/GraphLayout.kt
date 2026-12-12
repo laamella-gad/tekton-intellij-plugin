@@ -350,9 +350,7 @@ object GraphLayouter {
      * or context) are shortened to `$(…)`, since they can be long; the info panel shows them in full.
      */
     fun boxTitle(n: Node): String =
-        if (n is TaskNode && n.displayName != null) n.displayName.replace(REFERENCE) { "\$(…)" } else n.title
-
-    private val REFERENCE = Regex("""\$\([^()]*\)""")
+        if (n is TaskNode && n.displayName != null) ParamReplacements.shorten(n.displayName) else n.title
 
     fun subtitle(n: Node): String = when (n) {
         is TaskNode -> (if (n.displayName != null) n.task.name + " " else "") + when {

@@ -528,7 +528,12 @@ never switched on automatically, whatever the pipeline size.
   *Pipeline workspaces* source node. Two writers on one workspace without ordering get the
   TKN-B006 badge on the edge.
 - *Literal values*: input ports show their literal / `$(context.*)` value inline (`= "main"`),
-  truncated. Task titles from `displayName` are substituted whatever this toggle says: the title is
+  truncated. A value with pipeline-param references shows in italic with those params filled in, as
+  Tekton does before the run (`ParamReplacements`: `ApplyParameters`, `apply.go` 89-129, then
+  `ParamValue.ApplyReplacements`, `param_types.go` 563-618, which also expands whole-array and
+  whole-object refs); what is left (results, context, status) is shortened to `$(…)`
+  (`= docker.io/app:$(…)`). A value with only result refs shows nothing; the info panel shows the
+  expression and the filled-in value. Task titles from `displayName` are substituted whatever this toggle says: the title is
   the name Tekton shows for the run.
 - *Collapse nodes*: hide ports, show headers only; data edges are merged into one edge per node
   pair (label shows the count). For large pipelines and an overview.
