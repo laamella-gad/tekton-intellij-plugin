@@ -58,6 +58,8 @@ data class ParamSpec(
     /** The `type:` as written, when written; [type] is the type Tekton infers. */
     val typeText: String? = null,
     val typeSource: SourceRef? = null,
+    /** [default] is the value a PipelineRun passes, which Tekton uses as is, not resolved like a default. */
+    val fromRun: Boolean = false,
 )
 
 data class ParamValue(val name: String, val value: Value, val source: SourceRef, val nameSource: SourceRef = source)
@@ -220,6 +222,8 @@ data class Pipeline(
     val description: String? = null,
     /** `metadata.namespace`, if written. */
     val namespace: Text? = null,
+    /** `spec.displayName` (tektoncd/pipeline `pkg/apis/pipeline/v1/pipeline_types.go:116`). */
+    val displayName: String? = null,
 ) : TektonResource {
     val allTasks: List<PipelineTask> get() = tasks + finally
 }

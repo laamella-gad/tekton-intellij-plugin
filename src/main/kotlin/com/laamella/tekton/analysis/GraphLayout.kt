@@ -346,7 +346,7 @@ object GraphLayouter {
     }
 
     fun subtitle(n: Node): String = when (n) {
-        is TaskNode -> when {
+        is TaskNode -> (if (n.displayName != null) n.task.name + " " else "") + when {
             n.isCustom -> n.task.target.display()
             else -> "→ " + n.task.target.display()
         }

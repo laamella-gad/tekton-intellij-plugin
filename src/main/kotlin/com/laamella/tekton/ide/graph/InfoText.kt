@@ -41,6 +41,13 @@ object InfoText {
         val lines = ArrayList<Pair<String, String>>()
         if (n is ElementNode) return elementInfo(graph, n)
         if (n is TaskNode) {
+            if (n.displayName != null) {
+                lines += "name" to code(n.task.name)
+                DisplayNames.written(n.task)?.takeIf { it != n.displayName }?.let { lines += "displayName" to code(it) }
+            }
+            DisplayNames.includeNames(n.task).takeIf { it.isNotEmpty() }?.let { names ->
+                lines += "matrix names" to code(names.joinToString(", ")) + " <font color='gray'>(per matching combination)</font>"
+            }
             lines += "ref" to code(n.task.target.display()) + when {
                 n.isUnresolved -> when (val why = n.why) {
                     Unresolved.Pending -> " <font color='gray'>(resolving…)</font>"

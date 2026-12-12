@@ -17,6 +17,8 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import com.laamella.tekton.loader.TektonResourceIndex
+import com.laamella.tekton.model.Pipeline
+import com.laamella.tekton.model.PipelineRun
 import java.beans.PropertyChangeListener
 import javax.swing.Icon
 import javax.swing.JComponent
@@ -35,7 +37,12 @@ object TektonGraphFileType : FileType {
  * The in-memory file behind the graph tab of one [target]. The tab is named after the pipeline, plus
  * the differing folders when the project has same-named ones, e.g. `p · 0.2` (design §8.1).
  */
-class TektonGraphFile(val target: GraphTarget, title: String = target.name) : LightVirtualFile(title, TektonGraphFileType, "") {
+class TektonGraphFile(
+    val target: GraphTarget,
+    title: String = target.name,
+    /** The pipeline's `spec.displayName`, shown in the tab's tooltip. */
+    val displayName: String? = null,
+) : LightVirtualFile(title, TektonGraphFileType, "") {
     init { isWritable = false }
 }
 
@@ -46,7 +53,8 @@ class TektonGraphTabTitleProvider : EditorTabTitleProvider, DumbAware {
     override fun getEditorTabTooltipText(project: Project, file: VirtualFile): String? {
         val t = (file as? TektonGraphFile)?.target ?: return null
         val path = VirtualFileManager.getInstance().findFileByUrl(t.fileUrl)?.presentableUrl ?: t.fileUrl
-        return "${t.kind} ${t.name} in $path"
+        val shown = (file as TektonGraphFile).displayName?.let { " ($it)" } ?: ""
+        return "${t.kind} ${t.name}$shown in $path"
     }
 }
 
@@ -58,10 +66,10 @@ class TektonGraphService(private val project: Project) {
     /** Opens the tab of [target], or focuses it when it is already open. */
     fun open(target: GraphTarget) {
         files[target]?.let { FileEditorManager.getInstance(project).openFile(it, true); return }
-        ReadAction.nonBlocking<String> { titleOf(target) }
+        ReadAction.nonBlocking<Pair<String, String?>> { titleOf(target) to displayNameOf(target) }
             .inSmartMode(project).expireWith(project)
-            .finishOnUiThread(ModalityState.nonModal()) { title ->
-                FileEditorManager.getInstance(project).openFile(files.getOrPut(target) { TektonGraphFile(target, title) }, true)
+            .finishOnUiThread(ModalityState.nonModal()) { (title, displayName) ->
+                FileEditorManager.getInstance(project).openFile(files.getOrPut(target) { TektonGraphFile(target, title, displayName) }, true)
             }.submit(AppExecutorUtil.getAppExecutorService())
     }
 
@@ -73,6 +81,16 @@ class TektonGraphService(private val project: Project) {
         val labelled = GraphTarget.disambiguate((same + target).distinct()).first { it == target }
         return if (labelled.detail.isEmpty()) target.name else "${target.name} · ${labelled.detail}"
     }
+
+    /** `spec.displayName` of the pipeline [target] shows: the Pipeline's, or the PipelineRun's inline `pipelineSpec`'s. */
+    @RequiresReadLock
+    fun displayNameOf(target: GraphTarget): String? =
+        when (val r = TektonResourceIndex.all(project, setOf(target.kind)).map { it.resource }
+            .firstOrNull { it.name == target.name && it.source.file == target.fileUrl }) {
+            is Pipeline -> r.displayName
+            is PipelineRun -> r.pipelineSpec?.displayName
+            else -> null
+        }
 
     companion object {
         fun getInstance(project: Project): TektonGraphService = project.getService(TektonGraphService::class.java)

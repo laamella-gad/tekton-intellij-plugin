@@ -39,8 +39,10 @@ data class TaskNode(
     val why: Unresolved? = null,
     /** Task sources shadowed by the one [resolved] came from. */
     val alsoIn: List<String> = emptyList(),
+    /** The name Tekton shows for this task's run, as far as known statically ([DisplayNames]). */
+    val displayName: String? = null,
 ) : Node {
-    override val title get() = task.name
+    override val title get() = displayName ?: task.name
     override val source get() = task.nameSource
     val isCustom get() = task.target is TaskTarget.Custom
     val isUnresolved get() = resolved == null && (task.target is TaskTarget.TaskByRef || task.target is TaskTarget.PipelineByRef)
@@ -264,7 +266,8 @@ object GraphBuilder {
             val ref = (pt.target as? TaskTarget.TaskByRef)?.ref ?: (pt.target as? TaskTarget.PipelineByRef)?.ref
             val why = if (resolved == null && ref != null) resolver.whyNot(ref, pt.target is TaskTarget.PipelineByRef) else null
             val alsoIn = if (resolved != null && ref != null) resolver.alsoIn(ref, pt.target is TaskTarget.PipelineByRef, resolved) else emptyList()
-            nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index, why, alsoIn)
+            nodes += TaskNode(pt.name, pt, isFinally, resolved, inputs, outputs, workspaces, index, why, alsoIn,
+                DisplayNames.of(pt, pipeline.params))
 
             // Edges into this task.
             valueParams(pt).forEach { addValueEdges(it.value, PortRef(pt.name, it.name)) }

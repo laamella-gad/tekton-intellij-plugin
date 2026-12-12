@@ -239,6 +239,7 @@ object PsiLoader {
             source = source, nameSource = nameSrc,
             pipelineResources = listOfNotNull(spec?.getKeyValueByKey("resources")?.let { src(it.key ?: it) }),
             description = spec?.str("description"),
+            displayName = spec?.str("displayName")?.takeIf { it.isNotEmpty() },
         )
 
         fun pipelineTask(api: String, m: YAMLMapping): PipelineTask {

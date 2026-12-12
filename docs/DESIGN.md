@@ -466,7 +466,8 @@ The graph opens in an editor tab, not a side tool window: pipelines are wide, an
 full editor width and can be split next to the YAML or dragged out into its own window. One tab
 per Pipeline or PipelineRun, so several graphs can be open side by side. The tab is named after the
 pipeline; same-named pipelines in different folders get the differing folders appended
-(`check · 0.2`), and the tooltip shows kind and file. A tab opens from the gutter icon on a
+(`check · 0.2`), and the tooltip shows kind, name, the pipeline's `spec.displayName` (if any) and
+file. A tab opens from the gutter icon on a
 Pipeline/PipelineRun `kind:` line. A tab always shows its own
 pipeline; it follows the caret only to select the nodes using the Task under it.
 
@@ -484,6 +485,15 @@ changes; it catches up when shown.
 Node-editor style: every task is a box with **input ports** (its params) on the left and **output
 ports** (its results) on the right. Data edges run from a result port to the param port that
 consumes it, so the flow of values through the pipeline is visible.
+A task with a `displayName` is titled with the name Tekton gives its TaskRun
+(`childReferences[].displayName`), as far as it is known before the run (`DisplayNames`): pipeline
+params replaced as `ApplyParameters` does (`apply.go` 89-129; run values as is, defaults resolved
+recursively; a cycle or undefined reference fails the run, so nothing is replaced), but only when
+the task is not matrixed (`replaceVariablesInPipelineTasks` 553-569); then `params.x` replaced with
+the run's and the task's string params (`pipelinerunstate.go` `getDisplayName` 310-361). Context,
+result, status and matrix refs stay as written. The subtitle then starts with the task's name
+(`fetch → git-clone`); edges and ids use the name. The info panel shows the name, the displayName
+as written and the `matrix.include` names (one of which replaces the title per matching combination).
 Execution-status refs in finally tasks (`$(tasks.t.status)`, `$(tasks.t.reason)`) draw a data edge
 from task t's header; the aggregate `$(tasks.status)` draws one from every non-finally task.
 
