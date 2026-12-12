@@ -6,7 +6,7 @@ Every lint rule and all graph drawing logic must follow facts from Tekton's sour
 
 - **Sources** (local clones):
   - Pipelines: `~/IdeaProjects/tektoncd-pipeline`. Validation lives in `pkg/apis/pipeline/v1/*_validation.go`, run-time behaviour in `pkg/reconciler/`, variable handling in `pkg/substitution/`.
-  - Triggers: the tektoncd/triggers repo. If it is not cloned locally, ask before using it.
+  - Triggers: `~/IdeaProjects/tektoncd-triggers`.
 - **Before writing or changing** a rule, or anything the graph draws (nodes, edges, titles, values, ordering), read the Tekton code that decides that behaviour. Do this every time.
 - **Cite the source.** Name the file and line in the code comment or KDoc, in the commit message, or in the `docs/DESIGN.md` rule table.
 - **Match Tekton's severity.** If Tekton rejects something, the rule is an error. If Tekton accepts it, the rule is at most a warning. Any deviation the user chose must be written down as a deviation (see the decisions log in `docs/DESIGN.md`).
