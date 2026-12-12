@@ -4,8 +4,9 @@ import com.laamella.tekton.model.*
 
 /**
  * A node of the EventListener view (design §8.4): a header with a few text [lines] (interceptors,
- * inline bindings, template params), no ports. [column] is fixed by its kind. [issues] are the lint
- * findings located in the YAML this node stands for.
+ * selectors), then param ports. [column] is fixed by its kind. [issues] are the lint findings located
+ * in the YAML this node stands for. A [passThrough] node (a TriggerTemplate) shows each param as one
+ * row with a port on both sides: [inputs] and [outputs] are the same params.
  */
 data class ElementNode(
     override val id: String,
@@ -19,7 +20,10 @@ data class ElementNode(
     val resolved: TektonResource? = null,
     val unresolved: Boolean = false,
     val issues: List<Finding> = emptyList(),
-) : Node {
+    override val inputs: List<Port> = emptyList(),
+    override val outputs: List<Port> = emptyList(),
+    val passThrough: Boolean = false,
+) : Node, HasInputs, HasOutputs {
     /** The worst severity among [issues]. */
     val severity: Severity? get() = issues.minByOrNull { it.severity.ordinal }?.severity
 }
@@ -28,6 +32,16 @@ data class ElementNode(
  * Builds the EventListener view: EventListener → triggerGroups → Triggers → bindings → templates →
  * the runs in `resourcetemplates` → the Pipelines/Tasks they reference. A shared ref is one node.
  * Trigger resources are found by the listener's and its groups' `matchLabels` among [triggers].
+ *
+ * Header edges show which element uses which; data edges between param ports show how a value
+ * travels, as Triggers and Pipelines pass it (tektoncd-triggers):
+ * - binding → template param of the same name: `resolveBindingsToParams` (pkg/template/resource.go
+ *   75-114) merges all bindings' params into one list; `applyEventValuesToParams` (pkg/template/event.go
+ *   111-160) takes the template params' defaults and overwrites them by name.
+ * - template param → run: `applyParamToResourceTemplate` (resource.go 135-153) replaces the text
+ *   `$(tt.params.x)` anywhere in a resource template. A use in a run param's value links to that param,
+ *   any other use (a name, a label) to the run's header.
+ * - run param → Pipeline/Task param of the same name, as the PipelineRun/TaskRun passes it.
  */
 object TriggerGraphBuilder {
     private const val EL = 0
@@ -45,33 +59,52 @@ object TriggerGraphBuilder {
         var order = 0
 
         fun node(id: String, kind: String, title: String, column: Int, source: SourceRef?, lines: List<String> = emptyList(),
-                 resolved: TektonResource? = null, unresolved: Boolean = false, span: List<SourceRef?> = emptyList()): String {
-            if (id !in nodes) nodes[id] = ElementNode(id, kind, title, column, order++, lines, source, resolved, unresolved)
+                 resolved: TektonResource? = null, unresolved: Boolean = false, span: List<SourceRef?> = emptyList(),
+                 inputs: List<Port> = emptyList(), outputs: List<Port> = emptyList(), passThrough: Boolean = false): String {
+            if (id !in nodes) nodes[id] = ElementNode(id, kind, title, column, order++, lines, source, resolved, unresolved,
+                inputs = inputs, outputs = outputs, passThrough = passThrough)
             span.filterNotNull().forEach { spans.getOrPut(id) { ArrayList() } += it }
             return id
         }
         fun edge(from: String, to: String) { if (from != to) edges += Edge(PortRef(from, null), PortRef(to, null), EdgeKind.TRIGGER, null) }
+        fun data(from: String, fromPort: String, to: String, toPort: String?, expression: String?) {
+            edges += Edge(PortRef(from, fromPort), PortRef(to, toPort), EdgeKind.DATA, expression)
+        }
+        // States are set once all edges are known (a shared template or Pipeline gets values from several triggers).
+        fun specPorts(params: List<ParamSpec>) = params.map { Port(it.name, it.type, PortState.BOUND, it.default?.display(), it.default?.display(), it.nameSource) }
+        fun valuePorts(params: List<ParamValue>) = params.map { Port(it.name, null, PortState.BOUND, it.value.display(), it.value.display(), it.nameSource) }
         fun key(r: TektonResource) = "${r.kind}:${r.source.file}#${r.name}"
         fun selects(labels: Map<String, String>, match: Map<String, String>) = match.all { (k, v) -> labels[k] == v }
         fun interceptorLines(list: List<Interceptor>) = list.map { "interceptor " + it.label + (it.name?.let { n -> " ($n)" } ?: "") }
 
-        fun target(runId: String, ref: Ref?, wantPipeline: Boolean, inline: TektonResource?, at: SourceRef) {
+        fun paramsOf(r: TektonResource?): List<ParamSpec>? = when (r) {
+            is Pipeline -> r.params
+            is Task -> r.params
+            else -> null
+        }
+
+        fun target(runId: String, ref: Ref?, wantPipeline: Boolean, inline: TektonResource?, at: SourceRef, passed: List<ParamValue>) {
             val kind = if (wantPipeline) "Pipeline" else "Task"
-            when {
-                inline != null -> edge(runId, node("$runId/spec", kind, "(inline $kind)", TARGET, at, span = listOf(at)))
+            val id = when {
+                inline != null -> node("$runId/spec", kind, "(inline $kind)", TARGET, at, span = listOf(at),
+                    inputs = specPorts(paramsOf(inline) ?: emptyList()))
                 ref != null -> {
                     val r = resolver.resolve(ref, wantPipeline)
                     val name = ref.display()
                     // A name from trigger params ($(tt.params.x)) is only known when the event comes in.
                     val dynamic = ref is Ref.Local && "$(" in ref.name
-                    val id = if (r != null) key(r) else "$kind?$name"
-                    edge(runId, node(id, r?.kind ?: kind, r?.name ?: name, TARGET, r?.nameSource ?: ref.source,
-                        resolved = r, unresolved = r == null && !dynamic, span = listOf(ref.source)))
+                    node(if (r != null) key(r) else "$kind?$name", r?.kind ?: kind, r?.name ?: name, TARGET, r?.nameSource ?: ref.source,
+                        resolved = r, unresolved = r == null && !dynamic, span = listOf(ref.source), inputs = specPorts(paramsOf(r) ?: emptyList()))
                 }
+                else -> return
             }
+            edge(runId, id)
+            // A run passes its params to the Pipeline/Task params of the same name.
+            val declared = nodes[id]!!.inputs.map { it.name }.toSet()
+            passed.filter { it.name in declared }.forEach { data(runId, it.name, id, it.name, it.value.display()) }
         }
 
-        fun template(from: String, tpl: TemplateEntry?, owner: String) {
+        fun template(from: List<String>, tpl: TemplateEntry?, owner: String) {
             if (tpl == null) return
             val t = tpl.spec ?: tpl.ref?.let { resolver.resolve(Ref.Local(it, "TriggerTemplate", tpl.refSource), false) as? TriggerTemplate }
             val id = when {
@@ -79,19 +112,40 @@ object TriggerGraphBuilder {
                 t != null -> key(t)
                 else -> "TriggerTemplate?${tpl.ref}"
             }
-            val lines = t?.params?.takeIf { it.isNotEmpty() }?.let { ps -> listOf("params " + ps.joinToString(", ") { it.name }) } ?: emptyList()
+            val fresh = id !in nodes
+            val ports = specPorts(t?.params ?: emptyList())
             node(id, "TriggerTemplate", t?.name?.takeIf { tpl.spec == null } ?: tpl.ref ?: "(inline template)", TEMPLATE,
-                if (tpl.spec != null) tpl.source else t?.nameSource ?: tpl.refSource, lines, t, t == null,
-                listOf(tpl.source, t?.source?.takeIf { tpl.spec == null }))
-            edge(from, id)
-            t?.templates?.forEachIndexed { i, rt ->
+                if (tpl.spec != null) tpl.source else t?.nameSource ?: tpl.refSource, emptyList(), t, t == null,
+                listOf(tpl.source, t?.source?.takeIf { tpl.spec == null }), ports, ports, passThrough = true)
+            from.forEach { b ->
+                edge(b, id)
+                // Binding params reach the template params of the same name.
+                val declared = ports.map { it.name }.toSet()
+                nodes[b]!!.outputs.filter { it.name in declared }.forEach { data(b, it.name, id, it.name, it.expression) }
+            }
+            if (!fresh || t == null) return
+            t.templates.forEachIndexed { i, rt ->
                 val r = rt.resource
                 val runId = "$id/run$i"
-                node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source))
+                val passed = when (r) {
+                    is PipelineRun -> r.params
+                    is TaskRun -> r.params
+                    else -> emptyList()
+                }
+                node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source), inputs = valuePorts(passed))
                 edge(id, runId)
+                // $(tt.params.x) is replaced as text anywhere in the resource template.
+                val declared = ports.map { it.name }.toSet()
+                val paramValue = Regex("""^resourcetemplates\.$i\.spec\.params\.(\d+)\.value(\..*)?$""")
+                for (text in t.texts) if (text.path.startsWith("resourcetemplates.$i.")) for (m in Lint.TT_PARAM.findAll(text.text)) {
+                    val name = m.groupValues[1]
+                    if (name !in declared) continue
+                    val to = paramValue.find(text.path)?.groupValues?.get(1)?.toInt()?.let { passed.getOrNull(it)?.name }
+                    data(id, name, runId, to, text.text)
+                }
                 when (r) {
-                    is PipelineRun -> target(runId, r.pipelineRef, true, r.pipelineSpec, r.pipelineRef?.source ?: rt.source)
-                    is TaskRun -> target(runId, r.taskRef, false, r.taskSpec, r.taskRef?.source ?: rt.source)
+                    is PipelineRun -> target(runId, r.pipelineRef, true, r.pipelineSpec, r.pipelineRef?.source ?: rt.source, r.params)
+                    is TaskRun -> target(runId, r.taskRef, false, r.taskSpec, r.taskRef?.source ?: rt.source, r.params)
                     else -> {}
                 }
             }
@@ -103,18 +157,17 @@ object TriggerGraphBuilder {
             val bindingIds = ArrayList<String>()
             if (inline.isNotEmpty()) {
                 bindingIds += node("$id/bindings", "bindings", "(inline bindings)", BINDING, inline.first().source,
-                    inline.map { (it.name ?: "?") + " = " + (it.value ?: "") }, span = inline.map { it.source })
+                    span = inline.map { it.source },
+                    outputs = inline.map { Port(it.name ?: "?", null, PortState.BOUND, it.value ?: "", it.value, it.source) })
             }
             ts.bindings.filter { it.ref != null }.forEach { b ->
                 val kind = b.kind ?: "TriggerBinding"
                 val r = resolver.resolve(Ref.Local(b.ref!!, kind, b.refSource), false) as? TriggerBinding
-                val lines = r?.params?.map { it.name + " = " + it.value.strings().joinToString(", ") { v -> v.text } } ?: emptyList()
-                bindingIds += node(r?.let { key(it) } ?: "$kind?${b.ref}", kind, b.ref, BINDING, r?.nameSource ?: b.refSource, lines,
-                    r, r == null, listOf(b.source, r?.source))
+                bindingIds += node(r?.let { key(it) } ?: "$kind?${b.ref}", kind, b.ref, BINDING, r?.nameSource ?: b.refSource,
+                    resolved = r, unresolved = r == null, span = listOf(b.source, r?.source), outputs = valuePorts(r?.params ?: emptyList()))
             }
             bindingIds.forEach { edge(id, it) }
-            val from = bindingIds.ifEmpty { listOf(id) }
-            from.forEach { template(it, ts.template, id) }
+            template(bindingIds.ifEmpty { listOf(id) }, ts.template, id)
         }
 
         fun trigger(from: String, ts: TriggerSpec, index: Int) {
@@ -171,7 +224,21 @@ object TriggerGraphBuilder {
 
         // Drop empty columns (no triggerGroups, no runs, ...).
         val used = nodes.values.map { it.column }.toSortedSet().withIndex().associate { it.value to it.index }
-        val out = nodes.values.map { n -> n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList()) }
+        // An input with a data edge is bound; else its default is used, if it has one.
+        val fed = edges.filter { it.kind == EdgeKind.DATA && it.to.port != null }.map { it.to.node to it.to.port }.toSet()
+        fun state(id: String, p: Port) = when {
+            (id to p.name) in fed -> PortState.BOUND
+            p.literal != null -> PortState.DEFAULTED
+            else -> PortState.MISSING_REQUIRED
+        }
+        val out = nodes.values.map { n ->
+            // A bound param shows no default: the value arrives over the edge (the info panel keeps the default).
+            val inputs = if (n.kind in setOf("TriggerTemplate", "Pipeline", "Task"))
+                n.inputs.map { val st = state(n.id, it); it.copy(state = st, literal = it.literal.takeIf { st != PortState.BOUND }) }
+            else n.inputs
+            n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
+                outputs = if (n.passThrough) inputs else n.outputs)
+        }
         return PipelineGraph(el, out, edges.toList())
     }
 }

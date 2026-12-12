@@ -660,7 +660,8 @@ pipeline.yaml
 
 Answers "what does this event start?". Opens in its own graph tab (§8.1) from the gutter icon of
 an EventListener. Same painted-graph
-component and layout code as §8.1, but at header level only (no param ports):
+component and layout code as §8.1. Header edges show which element uses which; param ports show
+how an event's values travel (sketch shows headers only):
 
 ```
  EventListener ─┬─ Trigger build ── push-binding ─┐
@@ -674,15 +675,29 @@ component and layout code as §8.1, but at header level only (no param ports):
 - Triggers from `spec.triggers`, `triggerGroups` and `kind: Trigger` resources selected via
   `spec.resources`; inline and referenced bindings/templates both shown (a shared ref is one node
   with several incoming edges).
+- Param ports, data edges port to port, as Triggers and Pipelines pass values:
+  - a binding has one out-port per param, showing what it takes from the event (`= $(body.after)`);
+  - a TriggerTemplate param is one row with a port on both sides. A binding param feeds the template
+    param of the same name (`resolveBindingsToParams`, tektoncd-triggers `pkg/template/resource.go`
+    75-114, merges all bindings' params; `applyEventValuesToParams`, `pkg/template/event.go` 111-160,
+    puts them over the template defaults by name). The port is bound, defaulted (default shown), or
+    missing (no default, no binding: Triggers logs it and leaves `$(tt.params.x)` in, `pkg/sink/sink.go`
+    443-445);
+  - `$(tt.params.x)` is replaced as text anywhere in a resource template (`applyParamToResourceTemplate`,
+    `resource.go` 135-153): a use in a run param's value links to that run param port, any other use
+    (name, labels, ...) to the run's header;
+  - a run param feeds the Pipeline/Task param of the same name; the Pipeline/Task shows its declared
+    params, as bound, defaulted or missing over all runs that use it.
+  Header edges are never dropped, also where data edges link the same nodes (as runAfter in §8.1).
 - Interceptors listed on the Trigger node as text only (no CEL evaluation, per §13).
 - Unresolved binding/template/pipeline refs: dashed node with "?" (TKN-S001/S027).
 - Issue badges as in §8.1 (S025–S027, B012).
 - *Open Pipeline* in a Pipeline node's context menu: open it in its own graph tab.
   Double-click / Enter / F4: navigate to the YAML.
 
-Implementation: the nodes are `ElementNode`s (a kind, a title, text lines, a fixed column) in a
+Implementation: the nodes are `ElementNode`s (a kind, a title, text lines, ports, a fixed column) in a
 `PipelineGraph` whose root is the EventListener, so `GraphLayouter` and `GraphComponent` serve both
-views; edges are `EdgeKind.TRIGGER`, header to header. Empty columns are dropped. Inline bindings of
+views; header edges are `EdgeKind.TRIGGER`, port edges `EdgeKind.DATA`. Empty columns are dropped. Inline bindings of
 one trigger form one *(inline bindings)* node; a referenced binding, template, Trigger or Pipeline is
 one node per resource. A trigger without bindings links straight to its template. Each lint finding
 of the shown files goes to the node with the smallest YAML span around it (the entry in the
@@ -690,7 +705,7 @@ EventListener, or the referenced resource); the badge shows the worst: ✖ error
 warning. Pipeline refs built from `$(tt.params.x)` are dashed but get no "?". Group and listener
 selection uses `matchLabels` only (an empty selector selects every Trigger in the project;
 `matchExpressions` and `namespaceSelector` are ignored). Of the view toggles only *Collapse Nodes*
-applies (hides the text lines).
+applies (hides the text lines and ports).
 
 ## 9. Settings
 
@@ -780,7 +795,7 @@ Rule severities: native inspection profile (no custom UI).
 | Graph interaction | Click port pins the value trace, hover shows a tooltip, double-click navigates to YAML |
 | Toolbar toggle icons | Built-in platform icons, so they follow themes: params `Nodes.Parameter`, results `General.Export`, workspaces `Nodes.Folder`, literal values `Debugger.Value`, collapse `Actions.Collapseall` |
 | S-rules checked against Tekton's source | Each structural check was audited against tektoncd/pipeline and tektoncd/triggers (validation webhooks and reconcilers). Error means Tekton rejects it or the run fails; checks Tekton does not make (undeclared workspace refs, duplicate results) are warnings; feature-flag-gated features (Pipelines-in-Pipelines, CEL `when`) are warnings naming the flag |
-| EventListener view | Reuses the pipeline graph's layout and painter with a portless `ElementNode`, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
+| EventListener view | Reuses the pipeline graph's layout and painter with `ElementNode`s, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI, URL prefix), global or project scope |
@@ -790,7 +805,7 @@ Rule severities: native inspection profile (no custom UI).
 | Tekton API | v1 + v1beta1 (deprecated warning) |
 | Extra kinds | StepActions, Pipelines-in-Pipelines, Triggers, custom tasks |
 | Triggers depth | Params only (bindings ↔ template, `$(tt.params.x)`); no interceptor/CEL linting |
-| EventListener view | Header-level graph EventListener → Triggers → bindings/templates → runs → Pipelines, opens the pipeline graph in its own tab (§8.4) |
+| EventListener view | Graph EventListener → Triggers → bindings/templates → runs → Pipelines, opens the pipeline graph in its own tab (§8.4). Started header-only (it answered "what does this event start?"); param ports added on request: a template param is one pass-through row, ports run along the whole chain to the Pipeline/Task, header edges always stay |
 | Duplicated trigger config | TKN-B012, weak warning; bindings, interceptors, near-identical templates and PipelineRun fields; only within one EventListener; triggers only (no cross-Pipeline duplicate detection for now). Findings sit on the EventListener (the inline binding/interceptor, the template ref, or the `triggerRef`), so they show in the file that wires the copies together |
 | Same-name resources | Decided by version (`taskRef.version` vs `app.kubernetes.io/version` label or folder); unknown version = unresolved, never a guess; fixture folders and same-tree preference as heuristics (§6.2) |
 | Pipelines-as-Code | `.tekton/` Tasks/Pipelines and annotated files are inlined as PaC does, so propagation applies (§6.2) |

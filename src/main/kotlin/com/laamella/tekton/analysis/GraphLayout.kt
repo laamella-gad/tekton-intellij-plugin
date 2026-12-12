@@ -294,13 +294,19 @@ object GraphLayouter {
     private fun inputsOf(n: Node): List<Port> = when (n) {
         is TaskNode -> n.inputs
         is PipelineResultsNode -> n.inputs
+        is ElementNode -> n.inputs
         else -> emptyList()
     }
+
+    private fun passThrough(n: Node) = n is ElementNode && n.passThrough
+
+    private fun linesOf(n: Node, opts: ViewOptions) = if (n is ElementNode && !opts.collapse) n.lines.size else 0
 
     private fun outputsOf(n: Node): List<Port> = when (n) {
         is TaskNode -> n.outputs
         is PipelineParamsNode -> n.outputs
         is PipelineWorkspacesNode -> n.outputs
+        is ElementNode -> n.outputs
         else -> emptyList()
     }
 
@@ -326,33 +332,38 @@ object GraphLayouter {
         return (if (p.derived) "← " else "= ") + t
     }
 
-    /** Pipeline params show the value they start with: the default, or what the PipelineRun passes. */
-    private fun outValueText(n: Node, p: Port, opts: ViewOptions, m: Metrics): String? =
-        if (n !is PipelineParamsNode || !opts.literals) null
-        else valueText(p, opts, m) ?: "= (no default)"
+    /**
+     * Pipeline params show the value they start with: the default, or what the PipelineRun passes.
+     * Trigger bindings show what they take from the event (`$(body.x)`).
+     */
+    private fun outValueText(n: Node, p: Port, opts: ViewOptions, m: Metrics): String? = when {
+        !opts.literals -> null
+        n is PipelineParamsNode -> valueText(p, opts, m) ?: "= (no default)"
+        n is ElementNode && !n.passThrough -> valueText(p, opts, m)
+        else -> null
+    }
 
     private fun size(n: Node, opts: ViewOptions, measure: TextMeasure, m: Metrics): Pair<Int, Int> {
         val sub = subtitle(n)
         var w = maxOf(m.minNodeWidth, measure.width(boxTitle(n), true) + 56, measure.width(sub, false) + 40)
-        if (n is ElementNode) {
-            n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
-            return w to if (opts.collapse || n.lines.isEmpty()) m.header else m.header + n.lines.size * m.row + m.bottomPad
-        }
         if (opts.collapse) return w to m.header
+        if (n is ElementNode) n.lines.forEach { w = maxOf(w, measure.width(it, false) + 2 * m.portPad) }
         val ins = inputsOf(n)
         val outs = outputsOf(n)
         for (i in 0 until maxOf(ins.size, outs.size)) {
             val inW = ins.getOrNull(i)?.let { p ->
                 measure.width(p.name, false) + (valueText(p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
             } ?: 0
-            val outW = outs.getOrNull(i)?.let { p ->
+            val outW = outs.getOrNull(i)?.takeIf { !passThrough(n) }?.let { p ->
                 measure.width(p.name, false) + (outValueText(n, p, opts, m)?.let { measure.width(" $it", false) } ?: 0)
             } ?: 0
             w = maxOf(w, inW + outW + 2 * m.portPad + 24)
         }
         val ws = wsOf(n, opts)
         ws.forEach { w = maxOf(w, measure.width(it.name + " ← " + (it.literal ?: "?"), false) + 2 * m.portPad) }
-        val h = m.header + rows(n, opts) * m.row + (if (ws.isNotEmpty()) m.wsLabel + ws.size * m.row else 0) + m.bottomPad
+        val body = linesOf(n, opts) + rows(n, opts)
+        if (body == 0 && ws.isEmpty()) return w to m.header
+        val h = m.header + body * m.row + (if (ws.isNotEmpty()) m.wsLabel + ws.size * m.row else 0) + m.bottomPad
         return w to h
     }
 
@@ -375,18 +386,22 @@ object GraphLayouter {
     private fun box(n: Node, column: Int, x: Int, y: Int, w: Int, h: Int, opts: ViewOptions, measure: TextMeasure, m: Metrics): NodeBox {
         if (opts.collapse) return NodeBox(n, column, x, y, w, m.header, emptyList(), null)
         val ports = ArrayList<PortBox>()
+        // An element's text lines come first, its port rows after them.
+        val first = y + m.header + linesOf(n, opts) * m.row
         inputsOf(n).forEachIndexed { i, p ->
-            val top = y + m.header + i * m.row
+            val top = first + i * m.row
             ports += PortBox(p, PortSide.IN, false, x, top + m.row / 2, top, p.name, valueText(p, opts, m))
         }
         outputsOf(n).forEachIndexed { i, p ->
-            val top = y + m.header + i * m.row
-            ports += PortBox(p, PortSide.OUT, n is PipelineWorkspacesNode, x + w, top + m.row / 2, top, p.name, outValueText(n, p, opts, m))
+            val top = first + i * m.row
+            // A pass-through row shows its name once, on the input side.
+            val label = if (passThrough(n)) "" else p.name
+            ports += PortBox(p, PortSide.OUT, n is PipelineWorkspacesNode, x + w, top + m.row / 2, top, label, outValueText(n, p, opts, m))
         }
         val ws = wsOf(n, opts)
         var wsLabelY: Int? = null
         if (ws.isNotEmpty()) {
-            val base = y + m.header + rows(n, opts) * m.row
+            val base = first + rows(n, opts) * m.row
             wsLabelY = base
             ws.forEachIndexed { i, p ->
                 val top = base + m.wsLabel + i * m.row

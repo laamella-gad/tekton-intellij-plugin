@@ -1,7 +1,9 @@
 package com.laamella.tekton.ide.graph
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.laamella.tekton.analysis.EdgeKind
 import com.laamella.tekton.analysis.ElementNode
+import com.laamella.tekton.analysis.PortState
 import com.laamella.tekton.analysis.PipelineGraph
 import com.laamella.tekton.analysis.Severity
 import com.laamella.tekton.analysis.ViewOptions
@@ -122,9 +124,85 @@ class TriggerGraphTest : BasePlatformTestCase() {
         assertEquals(listOf("labelled"), g.next("team-a"))
         assertEquals(2, g.edges.count { it.to.node == g.el("push-binding").id })
         assertEquals(listOf("interceptor github", "interceptor cel"), g.el("build").lines)
-        assertEquals(listOf("revision = $(body.after)"), g.el("(inline bindings)").lines)
-        assertEquals(listOf("params revision"), g.el("build-template").lines)
         assertEquals("Pipeline", g.el("build-and-deploy").resolved?.kind)
+    }
+
+    fun testParamsFlowThroughPorts() {
+        val g = graph()
+        val inline = g.el("(inline bindings)").outputs.single()
+        assertEquals("revision" to "\$(body.after)", inline.name to inline.literal)
+        assertEquals(listOf("revision"), g.el("push-binding").outputs.map { it.name })
+        val tpl = g.el("build-template")
+        assertTrue(tpl.passThrough)
+        assertEquals(listOf("revision"), tpl.inputs.map { it.name })
+        assertEquals(tpl.inputs, tpl.outputs)
+        assertEquals(PortState.BOUND, tpl.inputs.single().state)
+        val run = g.el("build-run-")
+        assertEquals(listOf("revision" to "\$(tt.params.revision)"), run.inputs.map { it.name to it.literal })
+        assertEquals(listOf("revision"), g.el("build-and-deploy").inputs.map { it.name })
+        // binding → template → run → pipeline, port to port; the header edges stay.
+        fun data(from: String, to: String) = g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == g.el(from).id && it.to.node == g.el(to).id }
+            .map { it.from.port to it.to.port }
+        assertEquals(listOf("revision" to "revision"), data("push-binding", "build-template"))
+        assertEquals(listOf("revision" to "revision"), data("build-template", "build-run-"))
+        assertEquals(listOf("revision" to "revision"), data("build-run-", "build-and-deploy"))
+        fun header(from: String, to: String) = g.edges.count { it.kind == EdgeKind.TRIGGER && it.from.node == g.el(from).id && it.to.node == g.el(to).id }
+        assertEquals(1, header("push-binding", "build-template"))
+        assertEquals(1, header("build-template", "build-run-"))
+        assertEquals(1, header("build-run-", "build-and-deploy"))
+    }
+
+    fun testTemplateParamStates() {
+        // event.go applyEventValuesToParams: defaults first, binding values by name over them;
+        // a param with neither stays unreplaced (sink.go logs it).
+        myFixture.addFileToProject("t.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerTemplate
+            metadata:
+              name: tpl
+            spec:
+              params:
+                - name: bound
+                - name: defaulted
+                  default: main
+                - name: missing
+              resourcetemplates:
+                - apiVersion: tekton.dev/v1
+                  kind: PipelineRun
+                  metadata:
+                    name: run-$(tt.params.missing)
+                  spec:
+                    pipelineSpec:
+                      tasks: []
+                    params:
+                      - name: a
+                        value: $(tt.params.bound)-$(tt.params.defaulted)
+        """.trimIndent())
+        val f = myFixture.configureByText("el.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: EventListener
+            metadata:
+              name: el
+            spec:
+              triggers:
+                - name: t
+                  bindings:
+                    - name: bound
+                      value: $(body.x)
+                  template:
+                    ref: tpl
+        """.trimIndent()) as YAMLFile
+        val g = TektonModel.triggerGraph(project, PsiLoader.load(f).map { it.resource }.filterIsInstance<EventListener>().single(), f)
+        val tpl = g.el("tpl")
+        assertEquals(listOf(
+            Triple("bound", PortState.BOUND, null),
+            Triple("defaulted", PortState.DEFAULTED, "main"),
+            Triple("missing", PortState.MISSING_REQUIRED, null),
+        ), tpl.inputs.map { Triple(it.name, it.state, it.literal) })
+        val run = g.el("run-$(tt.params.missing)").id
+        // Two uses in param a's value link to that port; the use in the name links to the header.
+        assertEquals(setOf("bound" to "a", "defaulted" to "a", "missing" to null),
+            g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == tpl.id && it.to.node == run }.map { it.from.port to it.to.port }.toSet())
     }
 
     fun testUnresolvedRefsAndBadges() {

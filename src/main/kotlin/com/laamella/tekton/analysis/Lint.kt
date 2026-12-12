@@ -33,6 +33,9 @@ class LintContext(
 
 /** Static definition lint, rules TKN-S001..S023 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
 object Lint {
+    /** As Tekton Triggers matches template params (`paramsRegexp`, trigger_template_validation.go:34). */
+    val TT_PARAM = Regex("""\$\(tt\.params\.([_a-zA-Z][_a-zA-Z0-9.-]*)\)""")
+
     fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
         "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
         "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017", "TKN-S021", "TKN-S025", "TKN-S027" -> LintCategory.PARAMS_WORKSPACES
@@ -132,7 +135,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         dups(tt.params.map { it.name to it.nameSource }, "param", Severity.WARNING)
         val declared = tt.params.map { it.name }.toSet()
         val used = HashSet<String>()
-        for (t in tt.texts) if (t.path.startsWith("resourcetemplates")) for (m in TT_PARAM.findAll(t.text)) {
+        for (t in tt.texts) if (t.path.startsWith("resourcetemplates")) for (m in Lint.TT_PARAM.findAll(t.text)) {
             val name = m.groupValues[1]
             used += name
             if (name !in declared)
@@ -951,8 +954,6 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
 
     companion object {
         /** Step fields a StepAction defines, so a step with `ref` may not set them (container_validation.go). */
-        /** As Tekton Triggers matches template params (`paramsRegexp`). */
-        val TT_PARAM = Regex("""\$\(tt\.params\.([_a-zA-Z][_a-zA-Z0-9.-]*)\)""")
         val API_VERSION = Regex("[^/]+/[^/]+")
 
         const val CLUSTER_TASK_REMOVED = "ClusterTask was removed from Tekton Pipelines; use a Task with the cluster resolver"
