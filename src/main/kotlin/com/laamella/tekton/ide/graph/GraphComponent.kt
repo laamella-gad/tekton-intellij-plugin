@@ -271,8 +271,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             // thick as the node borders and in their color.
             EdgeKind.RUN_AFTER, EdgeKind.WHEN, EdgeKind.TRIGGER -> Colors.border to BasicStroke(Colors.STRUCTURE)
         }
+        // A selection dims the edges off its flow; the rest keep their color and width.
         g.color = if (sel && !hi) Colors.dim(color) else color
-        g.stroke = if (sel && hi) BasicStroke(stroke.lineWidth + 1f, stroke.endCap, stroke.lineJoin, stroke.miterLimit, stroke.dashArray, 0f) else stroke
+        g.stroke = stroke
         val path = Path2D.Double()
         val pts = r.points
         path.moveTo(pts[0].x.toDouble(), pts[0].y.toDouble())

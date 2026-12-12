@@ -601,7 +601,7 @@ graph tab (a cycle is marked TKN-S022). Steps are not drawn (StepAction refs app
 the node tooltip).
 
 **Interaction:**
-- Click node: select it, highlight its upstream/downstream paths, dim the rest. Click again or
+- Click node: select it, highlight its upstream/downstream paths, dim the rest (edges keep their width). Click again or
   on empty space to clear.
 - Click port: **trace the value** (pinned) — highlight every edge and port the value comes from
   (back to pipeline params or literals) and everything it flows into; dim the rest. The info
