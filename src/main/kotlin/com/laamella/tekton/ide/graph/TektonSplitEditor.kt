@@ -8,6 +8,9 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.IdeFocusManager
+import com.intellij.pom.Navigatable
+import com.intellij.util.ui.UIUtil
 import org.jetbrains.yaml.YAMLFileType
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
@@ -18,7 +21,25 @@ import javax.swing.JComponent
  */
 class TektonSplitEditorProvider : TextEditorWithPreviewProvider(TektonGraphPreviewProvider()) {
     override fun createSplitEditor(firstEditor: TextEditor, secondEditor: FileEditor): FileEditor =
-        TextEditorWithPreview(firstEditor, secondEditor, "Tekton", TextEditorWithPreview.Layout.SHOW_EDITOR)
+        TektonSplitEditor(firstEditor, secondEditor)
+}
+
+/**
+ * Text + graph editor. Navigating to the YAML (double-click in the graph, Go to ...) moves the caret in
+ * the text editor, which [TextEditorWithPreview.navigateTo] leaves hidden in graph-only layout; so that
+ * layout switches to text-only first.
+ */
+class TektonSplitEditor(editor: TextEditor, preview: FileEditor) :
+    TextEditorWithPreview(editor, preview, "Tekton", Layout.SHOW_EDITOR) {
+    override fun navigateTo(navigatable: Navigatable) {
+        if (getLayout() == Layout.SHOW_PREVIEW) {
+            val hadFocus = UIUtil.isFocusAncestor(myPreview.component)
+            setLayout(Layout.SHOW_EDITOR)
+            // The graph had the focus; it is hidden now, so the text gets it.
+            if (hadFocus) myEditor.preferredFocusedComponent?.let { IdeFocusManager.findInstanceByComponent(it).requestFocus(it, true) }
+        }
+        super.navigateTo(navigatable)
+    }
 }
 
 /** The graph half of [TektonSplitEditorProvider]; not registered on its own, so it never opens as a tab of its own. */

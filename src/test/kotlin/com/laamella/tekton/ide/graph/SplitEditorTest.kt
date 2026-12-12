@@ -59,6 +59,28 @@ class SplitEditorTest : BasePlatformTestCase() {
         assertFalse(provider().accept(project, TektonGraphFile(GraphTarget("Pipeline", "first", "temp:///p.yaml"))))
     }
 
+    // Reported: double-click in graph-only layout navigated in the hidden text editor.
+    fun testNavigatingFromGraphOnlyLayoutShowsTheText() {
+        val file = myFixture.addFileToProject("p.yaml", twoPipelines).virtualFile
+        val split = provider().createEditor(project, file) as TextEditorWithPreview
+        try {
+            split.component
+            split.setLayout(TextEditorWithPreview.Layout.SHOW_PREVIEW)
+            val offset = twoPipelines.indexOf("name: second")
+            split.navigateTo(com.intellij.openapi.fileEditor.OpenFileDescriptor(project, file, offset))
+            assertEquals(TextEditorWithPreview.Layout.SHOW_EDITOR, split.getLayout())
+            assertEquals(offset, split.editor.caretModel.offset)
+
+            // A layout that shows the text is left alone.
+            split.setLayout(TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW)
+            split.navigateTo(com.intellij.openapi.fileEditor.OpenFileDescriptor(project, file, 0))
+            assertEquals(TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW, split.getLayout())
+        } finally {
+            split.setLayout(TextEditorWithPreview.Layout.SHOW_EDITOR) // the layout is stored per file name
+            Disposer.dispose(split)
+        }
+    }
+
     fun testPreviewShowsThePipelineUnderTheCaret() {
         val file = myFixture.addFileToProject("p.yaml", twoPipelines).virtualFile
         val split = provider().createEditor(project, file) as TextEditorWithPreview

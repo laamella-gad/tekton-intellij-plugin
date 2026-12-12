@@ -474,7 +474,8 @@ pipeline; it follows the caret only to select the nodes using the Task under it.
 YAML files with a Pipeline or PipelineRun also open in a split editor, like Markdown: three
 buttons switch between text, text + graph and graph. It opens text-only; the IDE remembers the
 layout per file. The preview shows the pipeline under the caret, or the file's first one, so a
-multi-document file switches graphs as the caret moves. Which files get it is decided by a quick
+multi-document file switches graphs as the caret moves. Navigating to the YAML from graph-only
+(double-click, *Go to ...*) switches to text-only, else the caret would move in the hidden text. Which files get it is decided by a quick
 text check for a top-level `kind: Pipeline`/`PipelineRun` when the file opens (works while
 indexing); a file that becomes a pipeline later gets it when reopened. The separate tabs remain
 for a full-width graph or one dragged out into its own window.
