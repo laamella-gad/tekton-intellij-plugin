@@ -265,7 +265,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val sel = selection != null
         val hi = r.edges.any { it in hiEdges }
         val (color, stroke) = when (r.kind) {
-            EdgeKind.DATA, EdgeKind.PIPELINE_PARAM, EdgeKind.PIPELINE_RESULT -> Colors.data to BasicStroke(1.6f)
+            EdgeKind.DATA, EdgeKind.PIPELINE_PARAM, EdgeKind.PIPELINE_RESULT -> Colors.dataEdge to BasicStroke(1.6f)
             EdgeKind.WORKSPACE -> Colors.workspace to BasicStroke(1.3f)
             // Node to node (task order, `when` guards, which element uses which): the backbone of every view, as
             // thick as the node borders and in their color.
@@ -707,6 +707,12 @@ object Colors {
     val foreground = JBColor.namedColor("Label.foreground", JBColor(0x1E1F22, 0xDFE1E5))
     val secondary = JBColor.namedColor("Label.infoForeground", JBColor(0x6C707E, 0x9DA0A8))
     val data = key("data", 0x3574F0, 0x548AF7)
+    /**
+     * Param and result edges: a soft blue that sits next to the grey node edges (`Component.borderColor`)
+     * instead of over them. No platform key means this; the values are New UI palette Blue9 (light)
+     * and Blue3 (dark), the same lightness steps as that grey.
+     */
+    val dataEdge = key("dataEdge", 0xA0BDF8, 0x35538F)
     val runAfter = key("runAfter", 0x8C8F99, 0x868A91)
     val workspace = key("workspace", 0x208A70, 0x4FB3A0)
     val error = key("error", 0xE55765, 0xF75464)
