@@ -320,6 +320,11 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val shape = RoundRectangle2D.Double(b.x.toDouble(), b.y.toDouble(), b.w.toDouble(), b.h.toDouble(), 10.0, 10.0)
         g.color = if (synthetic) Colors.syntheticFill else Colors.nodeFill
         g.fill(shape)
+        // Header divider before the border, so the border covers its ends.
+        if ((n.lines.isNotEmpty() || b.ports.isNotEmpty()) && !options.collapse) {
+            g.color = Colors.separator
+            g.drawLine(b.x, b.y + m.header - 2, b.x + b.w, b.y + m.header - 2)
+        }
         g.color = when {
             hasError -> Colors.error
             hasWarning -> Colors.warning
@@ -368,15 +373,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             g.drawString(badge, b.x + b.w - 20, b.y + 19)
         }
         if (n.lines.isNotEmpty() && !options.collapse) {
-            g.color = Colors.separator
-            g.drawLine(b.x + 1, b.y + m.header - 2, b.x + b.w - 1, b.y + m.header - 2)
             g.font = smallFont
             g.color = Colors.foreground
             n.lines.forEachIndexed { i, line -> drawClipped(g, line, b.x + m.portPad, b.y + m.header + i * m.row + 15, b.x + b.w - 8) }
-        }
-        if (b.ports.isNotEmpty() && !options.collapse) {
-            g.color = Colors.separator
-            g.drawLine(b.x + 1, b.y + m.header - 2, b.x + b.w - 1, b.y + m.header - 2)
         }
 
         // Workspace label.
