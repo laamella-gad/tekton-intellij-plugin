@@ -92,4 +92,50 @@ class GraphPaintTest : BasePlatformTestCase() {
         assertEquals(Selection.OfNode("build"), c.selection)
         assertEquals(c.graph!!.node("build")!!.source!!.startOffset, caret.offset)
     }
+
+    /** A param and a result share a row; selecting one highlights only its half (bug: the whole row lit up). */
+    fun testSelectedPortHighlightsOnlyItsSide() {
+        val f = myFixture.configureByText("row.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: x
+                  params:
+                    - name: a
+                      value: "1"
+                  taskSpec:
+                    params:
+                      - name: a
+                    results:
+                      - name: sum
+                    steps:
+                      - image: bash
+        """.trimIndent()) as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        c.setGraph(TektonModel.graph(project, p, f), keepSelection = false)
+        c.setOptions(ViewOptions(pipelineParams = false, literals = false))
+        c.setZoom(1.0)
+        c.size = c.preferredSize
+        val box = c.layout!!.nodes.first { it.node.id == "x" }
+        val row = box.ports.first { it.port.name == "a" }.rowTop
+        val s = com.intellij.ui.scale.JBUIScale.scale(1f)
+        fun pixels(sel: Selection?): Pair<Int, Int> {
+            c.select(sel)
+            val img = BufferedImage(c.width, c.height, BufferedImage.TYPE_INT_ARGB)
+            val gr = img.createGraphics()
+            c.paint(gr)
+            gr.dispose()
+            val y = ((row + 2) * s).toInt()
+            return img.getRGB(((box.x + box.w * 0.45) * s).toInt(), y) to img.getRGB(((box.x + box.w * 0.55) * s).toInt(), y)
+        }
+        val (inLeft, inRight) = pixels(Selection.OfPort("x", "a", com.laamella.tekton.analysis.PortSide.IN, false))
+        val (outLeft, outRight) = pixels(Selection.OfPort("x", "sum", com.laamella.tekton.analysis.PortSide.OUT, false))
+        assertTrue("input selection must not light up the result's half", inLeft != inRight)
+        assertTrue("result selection must not light up the input's half", outLeft != outRight)
+        assertEquals(inLeft, outRight)
+    }
 }

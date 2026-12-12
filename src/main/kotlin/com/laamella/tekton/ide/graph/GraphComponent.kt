@@ -400,7 +400,13 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val selected = sel is Selection.OfPort && sel.node == b.node.id && sel.port == p.port.name && sel.side == p.side
         if (selected) {
             g.color = Colors.selectedRow
-            g.fillRect(b.x + 2, p.rowTop, b.w - 4, m.row)
+            // A param and a result share a row: light up only the selected port's half.
+            val half = b.w / 2
+            when {
+                p.workspace -> g.fillRect(b.x + 2, p.rowTop, b.w - 4, m.row)
+                p.side == PortSide.IN -> g.fillRect(b.x + 2, p.rowTop, half - 2, m.row)
+                else -> g.fillRect(b.x + half, p.rowTop, b.w - half - 2, m.row)
+            }
         }
         // Dot.
         val cx = p.anchorX.toDouble()
