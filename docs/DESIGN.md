@@ -750,7 +750,7 @@ Rule severities: native inspection profile (no custom UI).
 | Topic | Decision |
 |---|---|
 | Graph placement | Editor tab, not a side tool window: too narrow for wide pipelines |
-| Webhook parity | Structural rules follow Tekton's validation code (`pkg/apis/pipeline/v1/*_validation.go`), checked against the source, not guessed. Exception: param and result name format is a warning, though Tekton rejects it |
+| Tekton parity | Every lint rule and all graph drawing logic follow Tekton's source code (validation in `pkg/apis/pipeline/v1/*_validation.go`, run-time behaviour in `pkg/reconciler/`, variables in `pkg/substitution/`), checked against it, never guessed. Rules Tekton enforces are errors. Deviations: param and result name format is a warning, though Tekton rejects it |
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
 | Form factor | IntelliJ plugin, Kotlin, 2025.1+ |
