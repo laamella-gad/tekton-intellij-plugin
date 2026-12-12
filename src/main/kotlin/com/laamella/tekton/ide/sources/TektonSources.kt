@@ -6,6 +6,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
@@ -143,13 +144,21 @@ class TektonSources(private val project: Project) : Disposable {
     private fun scan(root: String) {
         if (!scanning.add(root)) return
         ApplicationManager.getApplication().executeOnPooledThread {
+            val started = SourceNotifications.notify(project, NotificationType.INFORMATION, "Scanning Tekton task source", listOf(root))
             try {
                 val index = DirScanner.scan(Path.of(root))
                 LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(root))
                 dirIndexes[root] = index
+                started.expire()
+                val count = index.values.sumOf { it.size }
+                SourceNotifications.notify(project, NotificationType.INFORMATION, "Scanned Tekton task source",
+                    listOf("$root: ${plural(count, "Tekton resource")}"))
             } catch (e: Exception) {
                 LOG.info("Cannot scan task source $root", e)
                 dirIndexes[root] = emptyMap()
+                started.expire()
+                SourceNotifications.notify(project, NotificationType.WARNING, "Cannot scan Tekton task source",
+                    listOf("$root: ${e.message ?: e.javaClass.simpleName}"), settingsLink = true)
             } finally {
                 scanning.remove(root)
                 changed()
@@ -195,12 +204,33 @@ class TektonSources(private val project: Project) : Disposable {
     }
 
     private fun drain(indicator: ProgressIndicator) {
+        if (queue.isEmpty()) return
         val fetcher = Fetcher()
         var any = false
+        val started = SourceNotifications.notify(project, NotificationType.INFORMATION, "Fetching Tekton refs",
+            queue.map { it.second.toString() }.distinct().map { "from $it" })
+        val fetched = mutableListOf<String>()
+        val failed = mutableListOf<String>()
+        try {
+            drainQueue(indicator, fetcher, fetched, failed) { any = true }
+        } finally {
+            started.expire()
+            if (fetched.isNotEmpty() || failed.isNotEmpty()) {
+                val total = fetched.size + failed.size
+                if (failed.isEmpty()) SourceNotifications.notify(project, NotificationType.INFORMATION, "Fetched ${plural(total, "Tekton ref")}", fetched)
+                else SourceNotifications.notify(project, NotificationType.WARNING, "Could not fetch ${failed.size} of ${plural(total, "Tekton ref")}",
+                    failed + fetched, settingsLink = true)
+            }
+        }
+        if (any) changed()
+    }
+
+    private fun drainQueue(indicator: ProgressIndicator, fetcher: Fetcher, fetched: MutableList<String>, failed: MutableList<String>, onChange: () -> Unit) {
         while (true) {
             val (r, s) = queue.poll() ?: break
+            val what = "${r.name ?: Remotes.fileName(r) ?: r.cacheKey} from ${s.location}"
             indicator.checkCanceled()
-            indicator.text = "Fetching ${r.name ?: Remotes.fileName(r) ?: ""} from ${s.location}"
+            indicator.text = "Fetching $what"
             try {
                 val text = fetcher.fetch(r, s)
                 val file = cacheFile(r)
@@ -209,20 +239,24 @@ class TektonSources(private val project: Project) : Disposable {
                 if (old != text) {
                     Files.writeString(file, text)
                     LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file)?.refresh(false, false)
-                    any = true
-                }
+                    onChange()
+                    fetched += "✓ $what"
+                } else fetched += "✓ $what (unchanged)"
                 failures.remove(r.cacheKey)
             } catch (e: FetchException) {
-                failures[r.cacheKey] = e.message ?: "fetch failed"; any = true
+                failures[r.cacheKey] = e.message ?: "fetch failed"; onChange()
+                failed += "✗ $what: ${failures[r.cacheKey]}"
             } catch (e: java.io.IOException) {
-                failures[r.cacheKey] = e.message ?: e.javaClass.simpleName; any = true
+                failures[r.cacheKey] = e.message ?: e.javaClass.simpleName; onChange()
+                failed += "✗ $what: ${failures[r.cacheKey]}"
             } finally {
                 refreshed += r.cacheKey
                 inFlight.remove(r.cacheKey)
             }
         }
-        if (any) changed()
     }
+
+    private fun plural(n: Int, what: String) = "$n $what" + if (n == 1) "" else "s"
 
     private fun cacheFile(r: Remote): Path {
         val hash = MessageDigest.getInstance("SHA-1").digest(r.cacheKey.toByteArray()).joinToString("") { "%02x".format(it) }

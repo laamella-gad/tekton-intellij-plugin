@@ -20,10 +20,12 @@ class AddSourceFix(private val ref: Ref, private val wantPipeline: Boolean) : Se
     override fun getFamilyName() = "Add Tekton task source…"
 
     override fun applyFix(project: Project, descriptor: ProblemDescriptor) {
+        val file = descriptor.psiElement?.containingFile?.virtualFile
         ApplicationManager.getApplication().invokeLater {
             val d = SourceDialog(project, SourceDialog.prefill(ref, wantPipeline), askScope = true, title = "Add Tekton Task Source")
             if (!d.showAndGet()) return@invokeLater
             if (d.global) GlobalSourcesSettings.getInstance().add(d.source) else ProjectSourcesSettings.getInstance(project).add(d.source)
+            SourceFeedback.getInstance(project).follow(ref, wantPipeline, file)
             if (d.global) TektonSources.refreshAll() else TektonSources.getInstance(project).refresh()
         }
     }

@@ -373,10 +373,19 @@ Actions (Alt+Enter on the warning). They change only plugin settings, never the 
   `resolver: git` ref, hub endpoint for `resolver: hub`, registry from a bundle image, URL
   prefix (the ref's directory) for `resolver: http`, or a directory chooser for plain `name:` refs. User picks scope (Global / Project). On OK the
   source is saved, the ref resolves, and every other ref the source can serve resolves too.
+  The plugin then follows that ref and reports once in a balloon what came of it: *Resolved* (with
+  the file and a *Go to* link), or *Still cannot resolve* with the reason: the fetch error, not in
+  the fetched content, or no source serves it (the new source does not match the ref's location).
 - **Ignore…** — adds an ignore pattern (this exact ref, or e.g. all `resolver: cluster`) at
   Global or Project scope. It does not insert `# noinspection` comments. Patterns are globs
   (`*`) matched against `task/<name>`, `pipeline/<name>`, `clustertask/<name>`,
   `git/<pathInRepo>`, `hub/<name>`, `bundles/<name>`, `cluster/<name>`, `http/<url>`.
+
+**Fetch and scan feedback.** Every background fetch batch and directory scan shows a *Fetching
+Tekton refs* / *Scanning Tekton task source* balloon when it starts, replaced by the outcome when it
+ends: each ref fetched (✓, or unchanged) or failed (✗ with the reason), or the number of resources
+a directory holds. Successes are reported too, so it is always visible that something happened.
+Failures are warnings with a link to the task sources settings.
 
 ClusterTask refs only get *Ignore*. The graph node shows the reason in its tooltip
 (resolving…, ignored, no source, fetch error) and the file a resolved ref came from.
