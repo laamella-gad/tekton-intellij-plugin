@@ -566,8 +566,8 @@ never switched on automatically, whatever the pipeline size.
 - Matrix params: marked `[ ]` (fan-out).
 - `when` expressions and pure `runAfter`: header-to-header edges (no ports).
 - Node-to-node edges in every view (`runAfter` and `when` here, `EdgeKind.TRIGGER` in §8.4) share one
-  style: solid, dark (`TektonGraph.nodeEdge`) and as thick as the node borders (`Colors.STRUCTURE`),
-  so the structure reads before the param edges. A `when` edge is told apart by where it starts (a
+  style: solid, in the node border color (`Component.borderColor`) and as thick as the node borders
+  (`Colors.STRUCTURE`). A `when` edge is told apart by where it starts (a
   param or result port) and by the node's info text.
 - Port state shows issues directly: missing required param, unknown param, unused result.
 
