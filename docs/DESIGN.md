@@ -689,6 +689,13 @@ how an event's values travel (sketch shows headers only):
   - a run param feeds the Pipeline/Task param of the same name; the Pipeline/Task shows its declared
     params, as bound, defaulted or missing over all runs that use it.
   Header edges are never dropped, also where data edges link the same nodes (as runAfter in §8.1).
+- Values known before the event are filled in along the chain and shown with `←` (as in §8.1): a
+  binding value is used as written apart from its `$(...)` event expressions (`event.go` 129-147),
+  the template takes it over its default, a run param gets `$(tt.params.x)` replaced as text, the
+  Pipeline/Task param gets the run's value (when all runs using it agree). What only the event
+  decides is shown as `$(…)`; a param with only a default shows `= default`. Not modelled: Triggers
+  escapes `$(` in a param value to `$$(` (`resource.go` 117-122) and, on a failed JSONPath, falls back
+  to the template default (`event.go` 135-141).
 - Interceptors listed on the Trigger node as text only (no CEL evaluation, per §13).
 - Unresolved binding/template/pipeline refs: dashed node with "?" (TKN-S001/S027).
 - Issue badges as in §8.1 (S025–S027, B012).
@@ -704,8 +711,8 @@ of the shown files goes to the node with the smallest YAML span around it (the e
 EventListener, or the referenced resource); the badge shows the worst: ✖ error, ▲ warning, ● weak
 warning. Pipeline refs built from `$(tt.params.x)` are dashed but get no "?". Group and listener
 selection uses `matchLabels` only (an empty selector selects every Trigger in the project;
-`matchExpressions` and `namespaceSelector` are ignored). Of the view toggles only *Collapse Nodes*
-applies (hides the text lines and ports).
+`matchExpressions` and `namespaceSelector` are ignored). Of the view toggles *Collapse Nodes* (hides the text lines
+and ports) and *Literal Values* apply.
 
 ## 9. Settings
 

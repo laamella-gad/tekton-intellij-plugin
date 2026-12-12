@@ -56,6 +56,7 @@ object TriggerGraphBuilder {
         val nodes = LinkedHashMap<String, ElementNode>()
         val spans = HashMap<String, MutableList<SourceRef>>()
         val edges = LinkedHashSet<Edge>()
+        val runTemplate = HashMap<String, String>()
         var order = 0
 
         fun node(id: String, kind: String, title: String, column: Int, source: SourceRef?, lines: List<String> = emptyList(),
@@ -134,6 +135,7 @@ object TriggerGraphBuilder {
                 }
                 node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source), inputs = valuePorts(passed))
                 edge(id, runId)
+                runTemplate[runId] = id
                 // $(tt.params.x) is replaced as text anywhere in the resource template.
                 val declared = ports.map { it.name }.toSet()
                 val paramValue = Regex("""^resourcetemplates\.$i\.spec\.params\.(\d+)\.value(\..*)?$""")
@@ -224,18 +226,47 @@ object TriggerGraphBuilder {
 
         // Drop empty columns (no triggerGroups, no runs, ...).
         val used = nodes.values.map { it.column }.toSortedSet().withIndex().associate { it.value to it.index }
-        // An input with a data edge is bound; else its default is used, if it has one.
-        val fed = edges.filter { it.kind == EdgeKind.DATA && it.to.port != null }.map { it.to.node to it.to.port }.toSet()
-        fun state(id: String, p: Port) = when {
-            (id to p.name) in fed -> PortState.BOUND
-            p.literal != null -> PortState.DEFAULTED
-            else -> PortState.MISSING_REQUIRED
+        // Values that are known before an event arrives, in column order: binding → template → run → Pipeline/Task.
+        // [raw] holds the full text, with what only the event decides still in it as `$(…)` expressions.
+        val raw = HashMap<Pair<String, String>, String>()
+        val incoming = edges.filter { it.kind == EdgeKind.DATA && it.from.port != null && it.to.port != null }.groupBy { it.to.node to it.to.port!! }
+        fun fromEdges(id: String, p: Port): String? =
+            incoming[id to p.name]?.map { raw[it.from.node to it.from.port!!] }?.distinct()?.singleOrNull()
+        val filled = HashMap<String, List<Port>>()
+        for (n in nodes.values.sortedBy { it.column }) {
+            val inputs = when (n.column) {
+                // A binding value is used as written, except for its `$(...)` event expressions (event.go 129-147).
+                BINDING -> { n.outputs.forEach { p -> p.expression?.let { raw[n.id to p.name] = it } }; continue }
+                // Binding values by name over the defaults (event.go 111-160); `p.expression` is the default.
+                TEMPLATE, TARGET -> n.inputs.map { p ->
+                    val bound = (n.id to p.name) in incoming
+                    val v = if (bound) fromEdges(n.id, p) else p.expression
+                    v?.let { raw[n.id to p.name] = it }
+                    val state = when {
+                        bound -> PortState.BOUND
+                        p.expression != null -> PortState.DEFAULTED
+                        else -> PortState.MISSING_REQUIRED
+                    }
+                    // A bound value arrives over the edge ("←"); a default is written here ("=").
+                    p.copy(state = state, literal = v?.let { if (bound) ParamReplacements.shorten(it) else it }, derived = bound && v != null)
+                }
+                // `$(tt.params.x)` replaced as text (resource.go 135-153); a param without a value stays as written (sink.go 443-445).
+                RUN -> {
+                    val tpl = runTemplate[n.id]
+                    n.inputs.map { p ->
+                        val written = p.expression ?: return@map p
+                        val v = Lint.TT_PARAM.replace(written) { m -> tpl?.let { raw[it to m.groupValues[1]] } ?: m.value }
+                        raw[n.id to p.name] = v
+                        if (v == written) p.copy(literal = ParamReplacements.shorten(v))
+                        else p.copy(literal = ParamReplacements.shorten(v), derived = true)
+                    }
+                }
+                else -> continue
+            }
+            filled[n.id] = inputs
         }
         val out = nodes.values.map { n ->
-            // A bound param shows no default: the value arrives over the edge (the info panel keeps the default).
-            val inputs = if (n.kind in setOf("TriggerTemplate", "Pipeline", "Task"))
-                n.inputs.map { val st = state(n.id, it); it.copy(state = st, literal = it.literal.takeIf { st != PortState.BOUND }) }
-            else n.inputs
+            val inputs = filled[n.id] ?: n.inputs
             n.copy(column = used[n.column]!!, issues = byNode[n.id]?.distinct() ?: emptyList(), inputs = inputs,
                 outputs = if (n.passThrough) inputs else n.outputs)
         }

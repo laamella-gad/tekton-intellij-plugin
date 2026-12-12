@@ -138,7 +138,8 @@ class TriggerGraphTest : BasePlatformTestCase() {
         assertEquals(tpl.inputs, tpl.outputs)
         assertEquals(PortState.BOUND, tpl.inputs.single().state)
         val run = g.el("build-run-")
-        assertEquals(listOf("revision" to "\$(tt.params.revision)"), run.inputs.map { it.name to it.literal })
+        // $(body.after) is only known when the event comes in.
+        assertEquals(listOf(Triple("revision", "\$(…)", true)), run.inputs.map { Triple(it.name, it.literal, it.derived) })
         assertEquals(listOf("revision"), g.el("build-and-deploy").inputs.map { it.name })
         // binding → template → run → pipeline, port to port; the header edges stay.
         fun data(from: String, to: String) = g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == g.el(from).id && it.to.node == g.el(to).id }
@@ -150,6 +151,97 @@ class TriggerGraphTest : BasePlatformTestCase() {
         assertEquals(1, header("push-binding", "build-template"))
         assertEquals(1, header("build-template", "build-run-"))
         assertEquals(1, header("build-run-", "build-and-deploy"))
+    }
+
+    fun testValuesKnownBeforeTheEventAreFilledIn() {
+        // From tektoncd-triggers examples/v1beta1/cron: literal binding values pass as written (event.go
+        // 129-147), over the template defaults (111-160), and replace $(tt.params.x) as text (resource.go 135-153).
+        myFixture.addFileToProject("p.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: simple-pipeline
+            spec:
+              params:
+                - name: message
+                - name: contenttype
+                - name: git-revision
+                - name: git-url
+              tasks: []
+            ---
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerBinding
+            metadata:
+              name: cron-binding
+            spec:
+              params:
+              - name: gitrevision
+                value: main
+              - name: gitrepositoryurl
+                value: https://github.com/tektoncd/triggers
+              - name: contenttype
+                value: $(header.Content-Type)
+            ---
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: TriggerTemplate
+            metadata:
+              name: pipeline-template
+            spec:
+              params:
+              - name: gitrevision
+                default: main
+              - name: gitrepositoryurl
+              - name: message
+                default: This is the default message
+              - name: contenttype
+                default: text/plain
+              resourcetemplates:
+              - apiVersion: tekton.dev/v1beta1
+                kind: PipelineRun
+                metadata:
+                  generateName: simple-pipeline-run-
+                spec:
+                  pipelineRef:
+                    name: simple-pipeline
+                  params:
+                  - name: message
+                    value: $(tt.params.message)
+                  - name: contenttype
+                    value: $(tt.params.contenttype)
+                  - name: git-revision
+                    value: $(tt.params.gitrevision)
+                  - name: git-url
+                    value: url=$(tt.params.gitrepositoryurl)
+        """.trimIndent())
+        val f = myFixture.configureByText("el.yaml", """
+            apiVersion: triggers.tekton.dev/v1beta1
+            kind: EventListener
+            metadata:
+              name: cron-listener
+            spec:
+              triggers:
+                - name: cron-trig
+                  bindings:
+                  - ref: cron-binding
+                  template:
+                    ref: pipeline-template
+        """.trimIndent()) as YAMLFile
+        val g = TektonModel.triggerGraph(project, PsiLoader.load(f).map { it.resource }.filterIsInstance<EventListener>().single(), f)
+        fun values(title: String) = g.el(title).inputs.associate { it.name to (it.literal to it.derived) }
+        assertEquals(mapOf(
+            "gitrevision" to ("main" to true),
+            "gitrepositoryurl" to ("https://github.com/tektoncd/triggers" to true),
+            "message" to ("This is the default message" to false),
+            "contenttype" to ("\$(…)" to true),
+        ), values("pipeline-template"))
+        val filled = mapOf(
+            "message" to ("This is the default message" to true),
+            "contenttype" to ("\$(…)" to true),
+            "git-revision" to ("main" to true),
+            "git-url" to ("url=https://github.com/tektoncd/triggers" to true),
+        )
+        assertEquals(filled, values("simple-pipeline-run-"))
+        assertEquals(filled, values("simple-pipeline"))
     }
 
     fun testTemplateParamStates() {
@@ -195,7 +287,7 @@ class TriggerGraphTest : BasePlatformTestCase() {
         val g = TektonModel.triggerGraph(project, PsiLoader.load(f).map { it.resource }.filterIsInstance<EventListener>().single(), f)
         val tpl = g.el("tpl")
         assertEquals(listOf(
-            Triple("bound", PortState.BOUND, null),
+            Triple("bound", PortState.BOUND, "\$(…)"),
             Triple("defaulted", PortState.DEFAULTED, "main"),
             Triple("missing", PortState.MISSING_REQUIRED, null),
         ), tpl.inputs.map { Triple(it.name, it.state, it.literal) })
