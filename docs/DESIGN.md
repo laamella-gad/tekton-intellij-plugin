@@ -716,7 +716,8 @@ how an event's values travel (sketch shows headers only):
   - `$(tt.params.x)` is replaced as text anywhere in a resource template (`applyParamToResourceTemplate`,
     `resource.go` 135-153): a use in a run param's value links to that run param port, any other use
     (name, labels, ...) to the run's header;
-  - a run param feeds the Pipeline/Task param of the same name; the Pipeline/Task shows its declared
+  - a run param is also one row with a port on both sides, and feeds the Pipeline/Task param of the
+    same name (`paramsFromPipelineRun`, pipeline `pkg/reconciler/pipelinerun/resources/apply.go:131-150`); the Pipeline/Task shows its declared
     params, as bound, defaulted or missing over all runs that use it. A run param the resolved
     Pipeline/Task does not declare is ignored by Tekton ("Extra Parameters are allowed",
     tektoncd-pipeline `pkg/reconciler/pipelinerun/resources/validate_params.go:55`;

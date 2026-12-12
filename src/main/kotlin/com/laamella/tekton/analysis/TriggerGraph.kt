@@ -45,7 +45,9 @@ data class ElementNode(
  * - template param → run: `applyParamToResourceTemplate` (resource.go 135-153) replaces the text
  *   `$(tt.params.x)` anywhere in a resource template. A use in a run param's value links to that param,
  *   any other use (a name, a label) to the run's header.
- * - run param → Pipeline/Task param of the same name, as the PipelineRun/TaskRun passes it.
+ * - run param → Pipeline/Task param of the same name, as the PipelineRun/TaskRun passes it (tektoncd-pipeline
+ *   `paramsFromPipelineRun`, pkg/reconciler/pipelinerun/resources/apply.go:131-150; `ApplyParameters`,
+ *   pkg/reconciler/taskrun/resources/apply.go:395). A run param is a pass-through row, from that port to the target's.
  */
 object TriggerGraphBuilder {
     private const val EL = 0
@@ -137,7 +139,11 @@ object TriggerGraphBuilder {
                     is TaskRun -> r.params
                     else -> emptyList()
                 }
-                node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source), inputs = valuePorts(passed))
+                // A run passes each param on to the Pipeline/Task param of the same name, so each is one row with a port on
+                // both sides, like a template's.
+                val runPorts = valuePorts(passed)
+                node(runId, rt.kind ?: "?", r?.name ?: rt.kind ?: "(resource)", RUN, rt.source, span = listOf(rt.source),
+                    inputs = runPorts, outputs = runPorts, passThrough = true)
                 edge(id, runId)
                 runTemplate[runId] = id
                 // $(tt.params.x) is replaced as text anywhere in the resource template.

@@ -142,6 +142,9 @@ class TriggerGraphTest : BasePlatformTestCase() {
         val run = g.el("build-run-")
         // $(body.after) is only known when the event comes in.
         assertEquals(listOf(Triple("revision", "\$(…)", true)), run.inputs.map { Triple(it.name, it.literal, it.derived) })
+        // Reported: run → Pipeline edges all left from the run's header. Each run param is one row with a port on both sides.
+        assertTrue(run.passThrough)
+        assertEquals(run.inputs, run.outputs)
         assertEquals(listOf("revision"), g.el("build-and-deploy").inputs.map { it.name })
         // binding → template → run → pipeline, port to port; the header edges stay.
         fun data(from: String, to: String) = g.edges.filter { it.kind == EdgeKind.DATA && it.from.node == g.el(from).id && it.to.node == g.el(to).id }
