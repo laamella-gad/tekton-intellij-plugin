@@ -23,11 +23,22 @@ import com.laamella.tekton.sources.SourceType
 import javax.swing.JButton
 import javax.swing.JComponent
 
-/** Edits one task source; with [askScope], also asks whether it is a project or a global source. */
-class SourceDialog(private val project: Project?, initial: Source, private val askScope: Boolean, title: String) : DialogWrapper(project) {
+/**
+ * Edits one task source; with [askScope], also asks whether it is a project or a global source.
+ * With [typeLockedBecause] (the dialog was opened for one ref) the type cannot be changed, and the
+ * reason is shown under it: only one source type can serve that ref.
+ */
+class SourceDialog(
+    private val project: Project?,
+    initial: Source,
+    private val askScope: Boolean,
+    title: String,
+    private val typeLockedBecause: String? = null,
+) : DialogWrapper(project) {
     private val type = ComboBox(SourceType.entries.toTypedArray()).apply {
         renderer = SimpleListCellRenderer.create("") { it.label }
         selectedItem = initial.type
+        isEnabled = typeLockedBecause == null
     }
     private val location = TextFieldWithBrowseButton().apply {
         text = initial.location
@@ -79,7 +90,7 @@ class SourceDialog(private val project: Project?, initial: Source, private val a
     }
 
     override fun createCenterPanel(): JComponent = panel {
-        row("Type:") { cell(type) }
+        row("Type:") { cell(type).apply { typeLockedBecause?.let { comment(it) } } }
         row("Location:") { cell(location).align(AlignX.FILL).comment("Directory, repository URL (or prefix), hub endpoint, registry with optional repository prefix, or URL prefix for http refs") }
         row("Option:") { cell(option).align(AlignX.FILL).comment("Git: default revision (main). Hub: artifact (default) or tekton") }
         row("") { cell(test); cell(testResult).align(AlignX.FILL) }
@@ -96,6 +107,26 @@ class SourceDialog(private val project: Project?, initial: Source, private val a
     val global: Boolean get() = globalScope.isSelected
 
     companion object {
+        /** Opens the dialog for [ref]: prefilled, with the type locked to the one that can serve it. */
+        fun forRef(project: Project, ref: Ref, wantPipeline: Boolean): SourceDialog {
+            val initial = prefill(ref, wantPipeline)
+            return SourceDialog(project, initial, askScope = true, title = "Add Tekton Task Source", typeLockedBecause = whyOnly(ref, wantPipeline, initial.type))
+        }
+
+        /**
+         * Why only [type] can serve [ref]. A ref without `resolver:` is looked up by name in the
+         * cluster (tektoncd-pipeline `pkg/reconciler/taskrun/resources/taskref.go:126-133`, the
+         * `default:` case; only `Resolver != ""` goes to a remote resolver, line 91), so of the
+         * plugin's source types only a directory of Tasks can stand in for it.
+         */
+        private fun whyOnly(ref: Ref, wantPipeline: Boolean, type: SourceType): String = when (ref) {
+            is Ref.Local -> "Refs without resolver: are looked up by name in the cluster, so only a directory of Tasks can serve this ref. Git, hub, bundle and URL sources serve resolver: refs only."
+            is Ref.Resolver -> when (val r = Remotes.parse(ref, wantPipeline)) {
+                is Remote.Other -> "No source type fetches resolver: ${r.resolver} refs; a directory with a Task of the same name can stand in."
+                else -> "Only a ${type.label} source can serve a resolver: ${ref.resolver} ref."
+            }
+        }
+
         /** A source that would serve [ref], as a starting point for the dialog. */
         fun prefill(ref: Ref, wantPipeline: Boolean): Source = when (ref) {
             is Ref.Local -> Source(SourceType.DIR, "")

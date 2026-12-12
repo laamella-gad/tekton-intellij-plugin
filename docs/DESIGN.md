@@ -371,7 +371,12 @@ Actions (Alt+Enter on the warning). They change only plugin settings, never the 
 
 - **Add task source…** — opens the source dialog **prefilled from the ref**: git URL from a
   `resolver: git` ref, hub endpoint for `resolver: hub`, registry from a bundle image, URL
-  prefix (the ref's directory) for `resolver: http`, or a directory chooser for plain `name:` refs. User picks scope (Global / Project). On OK the
+  prefix (the ref's directory) for `resolver: http`, or a directory chooser for plain `name:` refs.
+  The type is locked to the one that can serve the ref, with the reason under it: a ref without
+  `resolver:` is looked up by name in the cluster (`pkg/reconciler/taskrun/resources/taskref.go:126-133`;
+  only `Resolver != ""` goes to a remote resolver, line 91), so only a directory source serves it;
+  `resolver: cluster` and unknown resolvers also get a directory. Settings → Task sources keeps
+  the free type choice. User picks scope (Global / Project). On OK the
   source is saved, the ref resolves, and every other ref the source can serve resolves too.
   The plugin then follows that ref and reports once in a balloon what came of it: *Resolved* (with
   the file and a *Go to* link), or *Still cannot resolve* with the reason: the fetch error, not in

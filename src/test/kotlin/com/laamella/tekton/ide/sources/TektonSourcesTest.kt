@@ -3,8 +3,10 @@ package com.laamella.tekton.ide.sources
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.laamella.tekton.ide.TektonModel
+import com.laamella.tekton.model.ParamValue
 import com.laamella.tekton.model.Ref
 import com.laamella.tekton.model.SourceRef
+import com.laamella.tekton.model.Value
 import com.laamella.tekton.model.Unresolved
 import com.laamella.tekton.sources.Source
 import com.laamella.tekton.sources.SourceType
@@ -96,11 +98,38 @@ class TektonSourcesTest : BasePlatformTestCase() {
         assertEquals(emptyList<Source>(), sources.alsoIn(http, false, "file://" + TektonSources.cacheRoot().resolve("x/clone.yaml")))
     }
 
+    /** The headless dialog peer has no content pane, so build the (protected) center panel directly. */
+    private fun typeCombo(d: SourceDialog): javax.swing.JComboBox<*> {
+        val center = SourceDialog::class.java.getDeclaredMethod("createCenterPanel").apply { isAccessible = true }.invoke(d) as javax.swing.JComponent
+        return com.intellij.util.ui.UIUtil.findComponentOfType(center, com.intellij.openapi.ui.ComboBox::class.java)!!
+    }
+
+    /** Reported: the quick fix for a by-name ref offered a Git source, which can never serve it. */
+    fun testQuickFixDialogLocksTheTypeThatCanServeTheRef() {
+        val http = Ref.Resolver("http", listOf(ParamValue("url", Value.Str("https://raw.example/t/clone.yaml", SourceRef.NONE), SourceRef.NONE)), SourceRef.NONE)
+        val cases = listOf(
+            Ref.Local("git-clone", null, SourceRef.NONE) to SourceType.DIR,
+            http to SourceType.URL,
+            Ref.Resolver("cluster", emptyList(), SourceRef.NONE) to SourceType.DIR,
+        )
+        for ((ref, type) in cases) {
+            val d = SourceDialog.forRef(project, ref, false)
+            assertEquals(type, d.source.type)
+            assertFalse("type locked for $ref", typeCombo(d).isEnabled)
+            com.intellij.openapi.util.Disposer.dispose(d.disposable)
+        }
+    }
+
     fun testDialogsBuild() {
         for (askScope in listOf(true, false)) {
             val d = SourceDialog(project, Source(SourceType.URL, "https://raw.example/"), askScope, "Add")
             assertEquals(Source(SourceType.URL, "https://raw.example/"), d.source)
             assertFalse(d.global)
+            com.intellij.openapi.util.Disposer.dispose(d.disposable)
+        }
+        for (askScope in listOf(true, false)) {
+            val d = SourceDialog(project, Source(SourceType.URL, "https://raw.example/"), askScope, "Add")
+            assertTrue(typeCombo(d).isEnabled)
             com.intellij.openapi.util.Disposer.dispose(d.disposable)
         }
         val i = IgnoreDialog(project, listOf("task/x", "task/*"))
