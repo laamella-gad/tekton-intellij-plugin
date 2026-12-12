@@ -111,7 +111,10 @@ object InfoText {
         val lines = ArrayList<Pair<String, String>>()
         p.type?.let { lines += "type" to it.name.lowercase() }
         p.expression?.let { lines += (if (ws) "bound to" else "value") to code(it) }
-        if (p.derived) p.literal?.let { lines += "filled in" to code(it) + " <font color='gray'>(pipeline params, before the run)</font>" }
+        if (p.derived) (p.filled ?: p.literal)?.let {
+            val from = if (n is ElementNode) "trigger params, before the event" else "pipeline params, before the run"
+            lines += "filled in" to code(it) + " <font color='gray'>($from)</font>"
+        }
         val edges = graph.edges
         val from = edges.filter { it.to.node == n.id && it.to.port == p.name && (it.kind == EdgeKind.WORKSPACE) == ws }
             .map { it.from.node.pretty() + (it.from.port?.let { pt -> ".$pt" } ?: if (it.kind == EdgeKind.DATA) " (status)" else "") }

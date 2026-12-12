@@ -18,6 +18,8 @@ data class Port(
     val inferred: Boolean = false,
     /** [literal] is the value with pipeline params filled in, not the text as written. */
     val derived: Boolean = false,
+    /** For a [derived] value: the filled-in value in full, before [literal] shortened it. */
+    val filled: String? = null,
 )
 
 sealed interface Node {
@@ -190,7 +192,8 @@ object GraphBuilder {
             fun boundPort(p: ParamValue, type: ParamType?, state: PortState): Port {
                 literalOf(p.value)?.let { return Port(p.name, type, state, it, p.value.display(), p.source) }
                 val filled = derivedOf(p.value, replacements)
-                return Port(p.name, type, state, filled, p.value.display(), p.source, derived = filled != null)
+                return Port(p.name, type, state, filled?.let(ParamReplacements::shorten), p.value.display(), p.source,
+                    derived = filled != null, filled = filled)
             }
 
             val inputs = ArrayList<Port>()
@@ -343,7 +346,7 @@ object GraphBuilder {
      */
     private fun derivedOf(v: Value, r: ParamReplacements.Replacements): String? {
         val filled = ParamReplacements.apply(v, r)
-        return if (filled == v) null else ParamReplacements.shorten(filled.display())
+        return if (filled == v) null else filled.display()
     }
 
     /**

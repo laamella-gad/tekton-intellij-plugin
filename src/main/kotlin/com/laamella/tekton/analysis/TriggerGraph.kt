@@ -248,7 +248,8 @@ object TriggerGraphBuilder {
                         else -> PortState.MISSING_REQUIRED
                     }
                     // A bound value arrives over the edge ("←"); a default is written here ("=").
-                    p.copy(state = state, literal = v?.let { if (bound) ParamReplacements.shorten(it) else it }, derived = bound && v != null)
+                    p.copy(state = state, literal = v?.let { if (bound) ParamReplacements.shorten(it) else it }, derived = bound && v != null,
+                        filled = v.takeIf { bound })
                 }
                 // `$(tt.params.x)` replaced as text (resource.go 135-153); a param without a value stays as written (sink.go 443-445).
                 RUN -> {
@@ -258,7 +259,7 @@ object TriggerGraphBuilder {
                         val v = Lint.TT_PARAM.replace(written) { m -> tpl?.let { raw[it to m.groupValues[1]] } ?: m.value }
                         raw[n.id to p.name] = v
                         if (v == written) p.copy(literal = ParamReplacements.shorten(v))
-                        else p.copy(literal = ParamReplacements.shorten(v), derived = true)
+                        else p.copy(literal = ParamReplacements.shorten(v), derived = true, filled = v)
                     }
                 }
                 else -> continue

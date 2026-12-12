@@ -4,6 +4,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.laamella.tekton.analysis.EdgeKind
 import com.laamella.tekton.analysis.ElementNode
 import com.laamella.tekton.analysis.PortState
+import com.laamella.tekton.analysis.PortSide
 import com.laamella.tekton.analysis.PipelineGraph
 import com.laamella.tekton.analysis.Severity
 import com.laamella.tekton.analysis.ViewOptions
@@ -242,6 +243,12 @@ class TriggerGraphTest : BasePlatformTestCase() {
         )
         assertEquals(filled, values("simple-pipeline-run-"))
         assertEquals(filled, values("simple-pipeline"))
+        // The box shortens $(header.Content-Type); the info panel shows it in full.
+        val tpl = g.el("pipeline-template").id
+        val info = InfoText.of(g, Selection.OfPort(tpl, "contenttype", PortSide.IN, false))
+        assertTrue(info, info.contains("\$(header.Content-Type)"))
+        val run = InfoText.of(g, Selection.OfPort(g.el("simple-pipeline-run-").id, "contenttype", PortSide.IN, false))
+        assertTrue(run, run.contains("\$(header.Content-Type)"))
     }
 
     fun testTemplateParamStates() {
