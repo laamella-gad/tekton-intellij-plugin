@@ -70,6 +70,43 @@ class RemotesTest {
         assertFalse(Remotes.serves(Source(SourceType.DIR, "/tmp"), hub))
     }
 
+    /** A ref must not reach a server that isn't the source (issue #14): what precedes an `@` is only a user name. */
+    @Test
+    fun servesNeverMatchesAnotherServer() {
+        fun git(source: String, url: String) =
+            Remotes.serves(Source(SourceType.GIT, source), Remotes.parse(ref("git", "url" to url), false))
+        fun http(source: String, url: String) =
+            Remotes.serves(Source(SourceType.URL, source), Remotes.parse(ref("http", "url" to url), false))
+
+        assertTrue(git("https://github.com", "https://github.com/o/r"))
+        assertTrue(git("https://GitHub.com/", "https://github.com/o/r.git"))
+        assertTrue(git("https://git.example:8443/o", "https://git.example:8443/o/r"))
+        assertFalse(git("https://github.com", "https://github.com@evil.example/o/r"))
+        assertFalse(git("https://github.com", "https://github.com:x@evil.example/o/r"))
+        assertFalse(git("https://github.com", "https://github.com:8443/o/r"))
+        assertFalse(git("https://github.com", "https://github.com.evil.example/o/r"))
+        assertFalse(git("https://github.com", "http://github.com/o/r"))
+        assertFalse(git("", "https://github.com/o/r"))
+
+        assertTrue(http("https://example.com", "https://example.com/t.yaml"))
+        assertTrue(http("https://example.com/tasks/", "https://example.com/tasks/t.yaml"))
+        assertTrue(http("https://example.com/t.yaml", "https://example.com/t.yaml"))
+        assertFalse(http("https://example.com/tasks", "https://example.com/tasks-old/t.yaml"))
+        assertFalse(http("https://example.com", "https://example.com@evil.example/t.yaml"))
+        assertFalse(http("https://example.com", "https://example.com\\@evil.example/t.yaml"))
+        assertFalse(http("https://example.com", "https://example.com?@evil.example/t.yaml"))
+        // A placeholder or a space in the path must not break the match.
+        assertTrue(http("https://example.com", "https://example.com/{{ revision }}/t.yaml"))
+
+        // In an image, `:` and `@` start a tag and a digest.
+        fun oci(source: String, image: String) =
+            Remotes.serves(Source(SourceType.OCI, source), Remotes.parse(ref("bundles", "bundle" to image, "name" to "t"), false))
+        assertTrue(oci("ghcr.io/o/r", "ghcr.io/o/r:1"))
+        assertTrue(oci("ghcr.io/o/r", "ghcr.io/o/r@sha256:" + "0".repeat(64)))
+        assertFalse(oci("ghcr.io", "ghcr.io@evil.example/o/r"))
+        assertFalse(oci("ghcr.io", "ghcr.io:8443/o/r"))
+    }
+
     @Test
     fun ignoreKeysAndPatterns() {
         assertEquals("task/build", Remotes.ignoreKey(Ref.Local("build", null, SourceRef.NONE), false))

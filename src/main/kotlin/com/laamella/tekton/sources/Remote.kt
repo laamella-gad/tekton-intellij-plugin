@@ -114,10 +114,10 @@ object Remotes {
     /** True if [source] is the kind of source that can serve [r] and its location matches. */
     fun serves(source: Source, r: Remote): Boolean = when (source.type) {
         SourceType.DIR -> false // directories serve by name, see TektonSources
-        SourceType.GIT -> r is Remote.Git && prefixMatch(normalizeGitUrl(source.location), r.url)
+        SourceType.GIT -> r is Remote.Git && urlMatch(normalizeGitUrl(source.location), r.url)
         SourceType.HUB -> r is Remote.Hub && hubType(source) == r.type
-        SourceType.OCI -> r is Remote.Bundle && prefixMatch(source.location.trim().trimEnd('/'), r.image)
-        SourceType.URL -> r is Remote.Http && r.url.startsWith("http") && prefixMatch(source.location.trim().trimEnd('/'), r.url)
+        SourceType.OCI -> r is Remote.Bundle && imageMatch(source.location.trim().trimEnd('/'), r.image)
+        SourceType.URL -> r is Remote.Http && urlMatch(source.location.trim().trimEnd('/'), r.url)
     }
 
     /** The file name a git or http ref points at. */
@@ -135,8 +135,26 @@ object Remotes {
 
     fun hubType(source: Source): String = source.option.trim().lowercase().ifEmpty { "artifact" }
 
-    private fun prefixMatch(prefix: String, s: String) =
-        prefix.isNotEmpty() && (s == prefix || s.startsWith(prefix) && s[prefix.length] in "/:@")
+    /** Scheme, authority (host and port) and the rest. Not `java.net.URI`: a ref may hold placeholders, which it rejects. */
+    private val HTTP_URL = Regex("""(https?)://([^/?#\\]+)(.*)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /**
+     * True if [url] is [prefix] or below it on the same server. The servers are compared as a whole, and a user
+     * name is refused: `https://github.com@evil.example/` is a request to `evil.example`.
+     */
+    private fun urlMatch(prefix: String, url: String): Boolean {
+        val (scheme, server, path) = HTTP_URL.matchEntire(url)?.destructured ?: return false
+        val (wantedScheme, wantedServer, wantedPath) = HTTP_URL.matchEntire(prefix)?.destructured ?: return false
+        return '@' !in server && scheme.equals(wantedScheme, true) && server.equals(wantedServer, true) &&
+            (path == wantedPath || path.startsWith("$wantedPath/"))
+    }
+
+    /** True if [image] is [prefix], below it, or a tag (`:`) or digest (`@`) of it. Before a `/`, a `:` would be a port. */
+    private fun imageMatch(prefix: String, image: String): Boolean {
+        if (prefix.isEmpty() || !image.startsWith(prefix)) return false
+        val rest = image.substring(prefix.length)
+        return rest.isEmpty() || rest[0] == '/' || rest[0] in ":@" && '/' !in rest
+    }
 
     /** The string an ignore pattern is matched against: `task/x`, `hub/git-clone`, `git/path/in/repo.yaml`, … */
     fun ignoreKey(ref: Ref, wantPipeline: Boolean): String = when (ref) {
