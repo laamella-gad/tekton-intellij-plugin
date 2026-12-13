@@ -22,6 +22,9 @@ class TektonViewSettings : SimplePersistentStateComponent<TektonViewSettings.S>(
 
         /** Graph key → "nodeId\tdx,dy" lines. */
         var positions by map<String, String>()
+
+        /** Says that the contents of a collection changed, so that the state is saved. */
+        fun markChanged() = incrementModificationCount()
     }
 
     var options: ViewOptions
@@ -45,7 +48,7 @@ class TektonViewSettings : SimplePersistentStateComponent<TektonViewSettings.S>(
         val moved = offsets.filterValues { it.x != 0 || it.y != 0 }
         if (moved.isEmpty()) state.positions.remove(graphKey)
         else state.positions[graphKey] = moved.entries.joinToString("\n") { (id, p) -> "$id\t${p.x},${p.y}" }
-        state.intIncrementModificationCount()
+        state.markChanged()
     }
 
     companion object {

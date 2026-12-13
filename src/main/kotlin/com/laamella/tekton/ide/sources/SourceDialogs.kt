@@ -8,12 +8,12 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.laamella.tekton.model.Ref
 import com.laamella.tekton.sources.FetchException
 import com.laamella.tekton.sources.Fetcher
@@ -37,7 +37,7 @@ class SourceDialog(
     private val typeLockedBecause: String? = null,
 ) : DialogWrapper(project) {
     private val type = ComboBox(SourceType.entries.toTypedArray()).apply {
-        renderer = SimpleListCellRenderer.create("") { it.label }
+        renderer = textListCellRenderer { it?.label }
         selectedItem = initial.type
         isEnabled = typeLockedBecause == null
     }
@@ -63,7 +63,7 @@ class SourceDialog(
 
     private fun updateHints() {
         val t = type.item
-        location.button.isEnabled = t == SourceType.DIR
+        location.setButtonEnabled(t == SourceType.DIR)
         location.textField.toolTipText = "e.g. ${t.locationHint}"
         option.isEnabled = t.option != null
         option.toolTipText = t.option

@@ -5,8 +5,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.scale.JBUIScale
+import com.intellij.util.ui.GraphicsUtil
 import com.intellij.util.ui.JBFont
-import com.intellij.util.ui.UIUtil
 import com.laamella.tekton.analysis.*
 import com.laamella.tekton.ide.TektonModel
 import com.laamella.tekton.model.SourceRef
@@ -267,7 +267,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             if (l == null) {
                 g.color = Colors.secondary
                 g.font = JBFont.label()
-                UIUtil.applyRenderingHints(g)
+                GraphicsUtil.applyRenderingHints(g)
                 g.drawString(emptyText, JBUIScale.scale(16), JBUIScale.scale(28))
                 return
             }

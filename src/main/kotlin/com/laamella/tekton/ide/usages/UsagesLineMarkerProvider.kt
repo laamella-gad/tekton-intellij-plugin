@@ -11,8 +11,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.awt.RelativePoint
+import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.laamella.tekton.ide.TektonModel
 import com.laamella.tekton.ide.graph.TektonGraphService
@@ -63,7 +63,7 @@ class UsagesLineMarkerProvider : LineMarkerProvider {
             }
             JBPopupFactory.getInstance().createPopupChooserBuilder(usages.sortedBy { it.label })
                 .setTitle("$what is used by")
-                .setRenderer(SimpleListCellRenderer.create("") { it.label + if (it.graph != null) "  (Alt: graph)" else "" })
+                .setRenderer(textListCellRenderer { u -> u?.let { it.label + if (it.graph != null) "  (Alt: graph)" else "" } })
                 .setAdText("Alt+click or Alt+Enter: show in the pipeline graph")
                 .setItemChosenCallback { u ->
                     val alt = (IdeEventQueue.getInstance().trueCurrentEvent as? InputEvent)?.isAltDown == true

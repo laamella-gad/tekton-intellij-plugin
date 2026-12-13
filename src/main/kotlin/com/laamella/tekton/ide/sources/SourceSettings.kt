@@ -32,6 +32,9 @@ class SourcesState : BaseState() {
 
     /** Global scope only: no fetching, cached content still used. */
     var offline by property(false)
+
+    /** Says that the contents of a collection changed, so that the state is saved. */
+    fun markChanged() = incrementModificationCount()
 }
 
 abstract class SourcesSettings : SimplePersistentStateComponent<SourcesState>(SourcesState()) {
@@ -41,7 +44,7 @@ abstract class SourcesSettings : SimplePersistentStateComponent<SourcesState>(So
     fun update(sources: List<Source>, ignores: List<String>) {
         state.sources = sources.map(::SourceBean).toMutableList()
         state.ignores = ignores.filter { it.isNotBlank() }.toMutableList()
-        state.intIncrementModificationCount()
+        state.markChanged()
     }
 
     fun add(source: Source) = update(sources + source, ignores)
