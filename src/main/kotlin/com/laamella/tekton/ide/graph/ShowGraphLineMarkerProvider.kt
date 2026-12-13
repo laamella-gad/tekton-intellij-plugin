@@ -25,7 +25,7 @@ class ShowGraphLineMarkerProvider : LineMarkerProvider {
         val url = element.containingFile.virtualFile?.url ?: return null
         val target = GraphTarget(kind, name, url)
         return LineMarkerInfo(
-            element, element.textRange, AllIcons.Actions.ShowAsTree,
+            element, element.textRange, AllIcons.Actions.Show,
             { "Show the graph of $kind '$name'" },
             { _, e ->
                 val project = e.project ?: return@LineMarkerInfo
