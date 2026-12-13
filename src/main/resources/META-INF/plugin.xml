@@ -5,7 +5,7 @@
     <vendor url="https://github.com/laamella-gad">Laamella Gad</vendor>
     <description><![CDATA[
         <p>Visualizes Tekton Pipelines as a data-flow graph and shows problems in Tekton YAML while you type.
-        It never edits your YAML and never connects to a cluster.</p>
+        It needs no cluster connection.</p>
         <p>To start, open a YAML file with a Pipeline, PipelineRun or EventListener, and use the buttons at the top right
         of the editor or the gutter icon next to <code>kind:</code>. Press Alt+Enter on an unresolved Task to add the
         place it comes from.</p>
