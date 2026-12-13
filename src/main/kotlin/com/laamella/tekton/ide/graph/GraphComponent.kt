@@ -70,6 +70,12 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     @Volatile var offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()
         private set
 
+    /** Set by [fit]: empty space left of and above the moved nodes is removed, until the next drag. */
+    private var cropped = false
+
+    /** The least canvas size during a drag: a canvas that shrinks under the mouse would scroll the view. */
+    private var dragSize: Dimension? = null
+
     /** Called after the user dropped a dragged node, with all offsets of this graph. */
     var onOffsetsChanged: (Map<String, com.laamella.tekton.analysis.Point>) -> Unit = {}
 
@@ -115,7 +121,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
 
     private fun applyOffsets() {
         val old = layout
-        layout = baseLayout?.moved(offsets)
+        layout = baseLayout?.moved(offsets, cropped)
         if (old?.width != layout?.width || old?.height != layout?.height) revalidate()
         repaint()
     }
@@ -132,6 +138,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     }
 
     fun fit() {
+        cropped = true
+        applyOffsets()
         val l = layout ?: return
         val vp = (parent as? JViewport)?.extentSize ?: size
         val s = JBUIScale.scale(1f).toDouble()
@@ -141,7 +149,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     private fun relayout() {
         val g = graph
         baseLayout = if (g == null) null else GraphLayouter.layout(g, options, measure())
-        layout = baseLayout?.moved(offsets)
+        layout = baseLayout?.moved(offsets, cropped)
         updateHighlights()
         revalidate()
         repaint()
@@ -159,7 +167,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         val l = layout ?: return Dimension(100, 100)
         // Rounded up, except for floating-point noise: a fitted graph must not be a pixel wider than the viewport.
         fun px(units: Int) = ceil(units * scale - 1e-6).toInt()
-        return Dimension(px(l.width), px(l.height))
+        val least = dragSize
+        return Dimension(max(px(l.width), least?.width ?: 0), max(px(l.height), least?.height ?: 0))
     }
 
     // ---- Scrollable: fill the viewport when smaller than it.
@@ -597,6 +606,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         override fun mouseReleased(e: MouseEvent) {
             if (e.isPopupTrigger) popup(e)
             if (dragNode != null && dragged) onOffsetsChanged(offsets)
+            if (dragSize != null) { dragSize = null; revalidate() }
             if (dragNode != null) cursor = Cursor.getDefaultCursor()
             dragStart = null
             dragNode = null
@@ -614,6 +624,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             if (node != null) {
                 if (abs(e.x - pressPoint.x) + abs(e.y - pressPoint.y) > 3) dragged = true
                 if (!dragged) return
+                dragSize = preferredSize // never less than the last dragSize, so this only grows
                 cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
                 // Component coordinates, so the node stays under the cursor while the view scrolls.
                 moveNode(node, nodeStart, ((e.x - pressPoint.x) / scale).toInt(), ((e.y - pressPoint.y) / scale).toInt())
@@ -679,6 +690,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         // move when this drag changes it.
         if (layout?.shift != com.laamella.tekton.analysis.Point(0, 0))
             offsets = offsets + baseLayout?.nodes.orEmpty().associate { it.node.id to shiftedOffset(it.node.id) }
+        cropped = false
         val ox = (start.x + dx).coerceAtLeast(GraphLayout.MIN_X - base.x)
         val oy = (start.y + dy).coerceAtLeast(GraphLayout.MIN_Y - base.y)
         offsets = offsets + (node.node.id to com.laamella.tekton.analysis.Point(ox, oy))

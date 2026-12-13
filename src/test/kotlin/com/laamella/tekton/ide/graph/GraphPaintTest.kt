@@ -118,6 +118,58 @@ class GraphPaintTest : BasePlatformTestCase() {
         assertTrue(kotlin.math.abs(build.y + 60 - after.getValue("build").second) <= 1)
     }
 
+    /** Issue #13: Fit left the space of a column that was empty after moving its nodes. */
+    fun testFitLeavesNoEmptySpaceAroundMovedNodes() {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        val g = TektonModel.graph(project, p, f)
+        c.setGraph(g, keepSelection = false)
+        // All nodes in one column, far from the top left corner.
+        val offsets = c.layout!!.nodes.withIndex().associate { (i, n) ->
+            n.node.id to com.laamella.tekton.analysis.Point(900 - n.x, 700 + i * 300 - n.y)
+        }
+        c.setGraph(g, keepSelection = false, offsets = offsets)
+        javax.swing.JViewport().apply { view = c; setSize(800, 600) }
+        c.fit()
+        val l = c.layout!!
+        val margin = l.metrics.margin
+        assertEquals(margin, l.nodes.minOf { it.x })
+        assertEquals(margin, l.nodes.minOf { it.y })
+        assertEquals(l.nodes.maxOf { it.x + it.w } + margin, l.width)
+        assertEquals(l.nodes.maxOf { it.y + it.h } + margin, l.height)
+        assertEquals("fitting does not change the saved moves", offsets, c.offsets)
+    }
+
+    /** Issue #13: a canvas that shrinks under the mouse would scroll the view and drag the node along. */
+    fun testCanvasDoesNotShrinkDuringADrag() {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        c.setGraph(TektonModel.graph(project, p, f), keepSelection = false,
+            offsets = mapOf("build" to com.laamella.tekton.analysis.Point(3000, 0)))
+        c.setZoom(1.0)
+        c.size = c.preferredSize
+        val before = c.preferredSize
+        val build = c.layout!!.nodes.first { it.node.id == "build" }
+        val s = com.intellij.ui.scale.JBUIScale.scale(1f)
+        val x = ((build.x + build.w / 2) * s).toInt()
+        val y = ((build.y + 10) * s).toInt()
+        fun send(id: Int, dx: Int) = c.dispatchEvent(MouseEvent(c, id, 0,
+            if (id == MouseEvent.MOUSE_RELEASED) 0 else MouseEvent.BUTTON1_DOWN_MASK, x + (dx * s).toInt(), y, 1, false, MouseEvent.BUTTON1))
+        send(MouseEvent.MOUSE_PRESSED, 0)
+        send(MouseEvent.MOUSE_DRAGGED, -1000)
+        assertEquals(before.width, c.preferredSize.width)
+        // Nor after it grew in the same drag.
+        send(MouseEvent.MOUSE_DRAGGED, 500)
+        val grown = c.preferredSize.width
+        assertTrue(grown > before.width)
+        send(MouseEvent.MOUSE_DRAGGED, -1000)
+        assertEquals(grown, c.preferredSize.width)
+        send(MouseEvent.MOUSE_RELEASED, -1000)
+        assertTrue(c.preferredSize.width < before.width)
+    }
+
     fun testDoubleClickNavigatesToThePipelineTask() {
         val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
         val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()

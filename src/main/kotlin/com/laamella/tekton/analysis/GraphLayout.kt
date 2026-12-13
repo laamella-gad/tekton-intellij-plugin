@@ -66,12 +66,16 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
      * This layout with nodes moved by the user ([offsets] by node id, in layout units). Offsets of
      * nodes that are not in the layout are ignored. A moved node is painted on top; edges keep their
      * waypoints only while both ends moved by the same amount, otherwise they run directly between
-     * the ports. The finally band grows to keep covering moved finally tasks.
+     * the ports. The finally band follows moved finally tasks and spans the height of the graph.
+     *
+     * The canvas ends a margin after the rightmost and lowest thing drawn, also when that is smaller than the
+     * automatic layout. Empty space on the left and top stays, unless [crop] is set: removing it moves every
+     * node, which must not happen while the user drags one.
      *
      * The automatic layout may have changed since the user moved a node, so an offset can end above or
      * left of the canvas. The whole graph then shifts right and down ([shift]), which keeps its arrangement.
      */
-    fun moved(offsets: Map<String, Point>): GraphLayout {
+    fun moved(offsets: Map<String, Point>, crop: Boolean = false): GraphLayout {
         val off = offsets.filter { (id, o) -> (o.x != 0 || o.y != 0) && nodes.any { it.node.id == id } }
         if (off.isEmpty()) return this
         fun of(id: String) = off[id] ?: Point(0, 0)
@@ -87,19 +91,23 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
             val mids = if (a == b) r.points.subList(1, r.points.size - 1).map { Point(it.x + a.x, it.y + a.y) } else emptyList()
             r.copy(points = listOf(start) + mids + end)
         }
+        // Waypoints count with the height of the dummy they stand for, as in the automatic layout.
+        val mids = routes.flatMap { it.points.drop(1).dropLast(1) }
+        val half = metrics.dummyHeight / 2
+        val minX = (boxes.map { it.x } + mids.map { it.x }).min()
+        val minY = (boxes.map { it.y } + mids.map { it.y - half }).min()
+        val w = (boxes.map { it.x + it.w } + mids.map { it.x }).max() + metrics.margin
+        val h = (boxes.map { it.y + it.h } + mids.map { it.y + half }).max() + metrics.margin
         val band = finallyBand?.let { band ->
             val fin = boxes.filter { it.node.marker == Marker.FINALLY }
-            if (fin.isEmpty()) band else {
-                val x1 = minOf(band.x, fin.minOf { it.x } - 14)
-                val y1 = minOf(band.y, fin.minOf { it.y } - 24)
-                val x2 = maxOf(band.x + band.w, fin.maxOf { it.x + it.w } + 14)
-                val y2 = maxOf(band.y + band.h, fin.maxOf { it.y + it.h } + 14)
-                Rect(x1, y1, x2 - x1, y2 - y1)
-            }
+            if (fin.isEmpty()) return@let band
+            val x1 = fin.minOf { it.x } - 14
+            // Starts 18 above the highest node, as in the automatic layout, and no lower than it did there.
+            val y1 = if (crop) minY - 18 else minOf(band.y, minY - 18)
+            Rect(x1, y1, fin.maxOf { it.x + it.w } + 14 - x1, h - 6 - y1)
         }
-        val w = maxOf(width, boxes.maxOf { it.x + it.w } + metrics.margin, band?.let { it.x + it.w + metrics.margin } ?: 0)
-        val h = maxOf(height, boxes.maxOf { it.y + it.h } + metrics.margin, band?.let { it.y + it.h + 6 } ?: 0)
-        val shift = Point(maxOf(0, MIN_X - boxes.minOf { it.x }), maxOf(0, MIN_Y - boxes.minOf { it.y }))
+        val shift = if (crop) Point(metrics.margin - minX, metrics.margin - minY)
+            else Point(maxOf(0, MIN_X - minX), maxOf(0, MIN_Y - minY))
         return GraphLayout(
             boxes.map { it.movedBy(shift) },
             routes.map { r -> r.copy(points = r.points.map { Point(it.x + shift.x, it.y + shift.y) }) },

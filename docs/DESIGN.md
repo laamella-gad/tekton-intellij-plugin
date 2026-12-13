@@ -624,9 +624,11 @@ the node tooltip).
   (`GraphLayout.moved`), per graph (file + resource) in workspace state, so they
   survive edits and view toggles; offsets of vanished nodes are ignored. Edges follow: an edge keeps
   its waypoints only while both ends moved together, else it runs straight between the ports. The
-  finally band stretches to cover moved finally tasks. When the automatic layout has changed since a
+  finally band follows moved finally tasks and spans the height of the graph. When the automatic layout has changed since a
   move, an offset can end above or left of the canvas; the whole graph then shifts right and down to fit,
-  which keeps the arrangement. *Reset Layout* drops the offsets.
+  which keeps the arrangement. The canvas ends a margin after the rightmost and lowest node or edge, and
+  does not shrink during a drag. *Fit* also removes empty space on the left and top; the saved offsets stay
+  as they are. *Reset Layout* drops the offsets.
 - Graph tabs exist for Pipelines, PipelineRuns and EventListeners; Triggers, TriggerTemplates and
   (Cluster)TriggerBindings open the EventListener view starting at themselves (§8.4). The caret in a Task selects the nodes using it.
   Graph tabs survive a restart: their files live in a read-only `tekton-graph://` file system whose

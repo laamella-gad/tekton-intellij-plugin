@@ -451,6 +451,22 @@ class GraphTest : BasePlatformTestCase() {
         assertEquals(build.ports.map { it.anchorY - 2000 + by.y }, moved.ports.map { it.anchorY })
     }
 
+    /** Issue #13: the canvas kept the size of the automatic layout when nodes were moved inward. */
+    fun testCanvasShrinksToTheMovedNodes() {
+        val base = GraphLayouter.layout(graph(), ViewOptions(), { t, _ -> t.length * 7 })
+        val margin = base.metrics.margin
+        // Everything on one spot, so the canvas must be about as large as the largest node.
+        val l = base.moved(base.nodes.associate { it.node.id to Point(40 - it.x, 40 - it.y) })
+        assertEquals(40 + l.nodes.maxOf { it.w } + margin, l.width)
+        assertEquals(40 + l.nodes.maxOf { it.h } + margin, l.height)
+        assertTrue(l.finallyBand!!.let { it.x >= 0 && it.y >= 0 && it.x + it.w <= l.width && it.y + it.h <= l.height })
+        // Cropping removes the space on the left and top too, and keeps the arrangement.
+        val away = base.moved(base.nodes.associate { it.node.id to Point(700, 500) }, crop = true)
+        assertEquals(base.nodes.map { it.node.id to Point(it.x, it.y) }, away.nodes.map { it.node.id to Point(it.x, it.y) })
+        assertEquals(base.width to base.height, away.width to away.height)
+        assertEquals(base.finallyBand, away.finallyBand)
+    }
+
     fun testIndexFindsResources() {
         load()
         val tasks = TektonResourceIndex.find(project, listOf("Task"), "build")
