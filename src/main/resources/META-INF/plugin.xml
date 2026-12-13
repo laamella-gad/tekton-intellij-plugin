@@ -1,4 +1,5 @@
-<idea-plugin>
+<!-- Reloading the plugin in a running IDE can leave its index empty (issue #12). -->
+<idea-plugin require-restart="true">
     <id>com.laamella.tekton</id>
     <name>Tekton Pipelines: Viewer &amp; Lint</name>
     <vendor url="https://github.com/laamella-gad">Laamella Gad</vendor>

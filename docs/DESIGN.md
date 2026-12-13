@@ -909,6 +909,7 @@ Rule severities: native inspection profile (no custom UI).
 | Restorable graph tabs | A small `VirtualFileSystem` (`tekton-graph://`) instead of `LightVirtualFile`'s `mock://`, which the IDE cannot resolve when it reopens last session's tabs; the URL carries everything needed, so nothing is stored elsewhere |
 | EventListener view | Reuses the pipeline graph's layout and painter with `ElementNode`s, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
 | Moves off the canvas | The whole graph shifts to fit, rather than pushing back only the node, which could land on another (user's choice, issue #13) |
+| Restart on update | `require-restart` in `plugin.xml`: installing, updating or removing the plugin needs an IDE restart, because a reload in a running IDE left the Tekton index empty. Can go once the plugin unloads cleanly (issue #12) |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI, URL prefix), global or project scope |
