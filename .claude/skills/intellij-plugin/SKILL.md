@@ -94,7 +94,21 @@ Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plug
 
 ## Build and run
 
-- `./gradlew test`, `./gradlew buildPlugin`, `./gradlew verifyPlugin`, `./gradlew runIde`.
+- `./gradlew test`, `./gradlew buildPlugin`, `./gradlew runIde`.
+- Run the Plugin Verifier against the installed IDE, not with `./gradlew verifyPlugin`: that downloads about 6 GB
+  per IDE version. Do this before every release, and after changing which platform APIs are used. The second IDE
+  is the 2025.1 that Gradle already unpacked, the oldest version we support:
+
+  ```
+  ./gradlew buildPlugin --offline
+  java -jar ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.intellij.plugins/verifier-cli/*/*/verifier-cli-*-all.jar \
+    check-plugin -offline -verification-reports-dir <scratchpad>/verify build/distributions/<plugin>.zip \
+    ~/.local/share/JetBrains/Toolbox/apps/intellij-idea-community-edition \
+    ~/.gradle/caches/*/transforms/*/transformed/ideaIC-2025.1
+  ```
+
+  It exits with 0 even when it finds problems, so read the output. Compatibility problems and internal API usages
+  must be 0. Fix anything scheduled for removal when the replacement also exists in 2025.1.
 - Quit the sandbox IDE with File → Exit. Pressing Stop on the Gradle run leaves orphaned JVMs.
 - Never start two `runIde` runs at once.
 - If the sandbox will not start, the IDE under `.intellijPlatform/ides/` may be incomplete: delete it and rerun.
