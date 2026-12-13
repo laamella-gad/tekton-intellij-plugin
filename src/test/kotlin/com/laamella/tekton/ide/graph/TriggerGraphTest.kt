@@ -147,6 +147,73 @@ class TriggerGraphTest : BasePlatformTestCase() {
         assertTrue(TektonGraphPreviewProvider.isPipelineFile(myFixture.findFileInTempDir("listener.yaml")))
     }
 
+    /** Which Trigger resources a listener and its groups select: pkg/sink/sink.go:362-409 (issue #16). */
+    fun testSelectors() {
+        fun trigger(name: String, namespace: String?, vararg labels: String) = """
+            |apiVersion: triggers.tekton.dev/v1beta1
+            |kind: Trigger
+            |metadata:
+            |  name: $name
+            |${namespace?.let { "  namespace: $it" } ?: ""}
+            |  labels: {${labels.joinToString(", ")}}
+            |spec:
+            |  template: {ref: t}
+        """.trimMargin()
+        val triggers = listOf(
+            trigger("own-a", "own", "team: a"),
+            trigger("own-b", "own", "team: b", "old: x"),
+            trigger("other-a", "other", "team: a"),
+            trigger("plain", "own"),
+            trigger("nowhere-a", null, "team: a"),
+        ).joinToString("\n---\n")
+
+        var n = 0
+        fun check(selector: String, text: String?, vararg selected: String, namespace: String = "  namespace: own") {
+            // The same selector on the listener itself and on a group.
+            fun graph(spec: String): PipelineGraph {
+                val f = myFixture.configureByText("sel${n++}.yaml", """
+                    |apiVersion: triggers.tekton.dev/v1beta1
+                    |kind: EventListener
+                    |metadata:
+                    |  name: el
+                    |$namespace
+                    |spec:
+                    |$spec
+                    |---
+                    |$triggers
+                """.trimMargin()) as YAMLFile
+                val el = PsiLoader.load(f).map { it.resource }.filterIsInstance<EventListener>().single()
+                return TektonModel.triggerGraph(project, el, f).also { com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) { f.delete() } }
+            }
+            fun PipelineGraph.selected() = nodes.filterIsInstance<ElementNode>().filter { it.kind == "Trigger" }.map { it.title }.sorted()
+            val listener = graph(selector.prependIndent("  "))
+            assertEquals(selector, selected.sorted(), listener.selected())
+            assertEquals(selector, listOfNotNull(text), listener.el("el").lines)
+            val group = graph("  triggerGroups:\n    - name: g\n      triggerSelector:\n" + selector.prependIndent("        "))
+            assertEquals(selector, selected.sorted(), group.selected())
+            assertEquals(selector, listOf(text ?: "selects no Triggers"), group.el("g").lines)
+        }
+
+        // Without matchNames: only with a label selector, and only in the listener's own namespace.
+        check("labelSelector: {matchLabels: {team: a}}", "selects team=a", "own-a", "nowhere-a")
+        check("labelSelector: {}", "selects all Triggers", "own-a", "own-b", "plain", "nowhere-a")
+        check("namespaceSelector: {}", null)
+        // A namespace that is not written down is unknown, so it rules nothing out.
+        check("labelSelector: {matchLabels: {team: a}}", "selects team=a", "own-a", "other-a", "nowhere-a", namespace = "")
+
+        check("namespaceSelector: {matchNames: ['*']}", "selects all Triggers in all namespaces", "own-a", "own-b", "other-a", "plain", "nowhere-a")
+        check("namespaceSelector: {matchNames: [other]}", "selects all Triggers in namespace other", "other-a", "nowhere-a")
+        check("namespaceSelector: {matchNames: [other, third]}\nlabelSelector: {matchLabels: {team: b}}", "selects team=b in namespaces other, third")
+
+        check("labelSelector: {matchExpressions: [{key: team, operator: In, values: [b, c]}]}", "selects team in (b, c)", "own-b")
+        check("labelSelector: {matchExpressions: [{key: team, operator: NotIn, values: [a]}]}", "selects team notin (a)", "own-b", "plain")
+        check("labelSelector: {matchLabels: {team: b}, matchExpressions: [{key: old, operator: Exists}]}", "selects team=b, old", "own-b")
+        check("labelSelector: {matchLabels: {team: b}, matchExpressions: [{key: old, operator: DoesNotExist}]}", "selects team=b, !old")
+        check("labelSelector: {matchExpressions: [{key: team, operator: DoesNotExist}]}", "selects !team", "plain")
+        // An operator Kubernetes doesn't know makes the whole selection fail.
+        check("labelSelector: {matchExpressions: [{key: team, operator: Like, values: [a]}]}", "selects team Like (a)")
+    }
+
     fun testColumnsAndSharedRefs() {
         val g = graph()
         val columns = g.nodes.filterIsInstance<ElementNode>().groupBy { it.column }.toSortedMap()

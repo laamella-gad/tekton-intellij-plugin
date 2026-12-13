@@ -727,8 +727,8 @@ how an event's values travel (sketch shows headers only):
 
 - Columns: EventListener → triggerGroups (if any) → Triggers → TriggerBindings → TriggerTemplates
   → PipelineRuns/TaskRuns in `resourcetemplates` → Pipelines/Tasks they reference.
-- Triggers from `spec.triggers`, `triggerGroups` and `kind: Trigger` resources selected via
-  `spec.resources`; inline and referenced bindings/templates both shown (a shared ref is one node
+- Triggers from `spec.triggers`, and `kind: Trigger` resources selected by the EventListener or its
+  `triggerGroups` (selection: below); inline and referenced bindings/templates both shown (a shared ref is one node
   with several incoming edges).
 - A Trigger (and a triggerGroup) lists one line per interceptor, saying when it lets the event
   through (`Interceptors.line`, from the core interceptors' code in tektoncd-triggers `pkg/interceptors`):
@@ -787,10 +787,19 @@ one trigger form one *(inline bindings)* node; a referenced binding, template, T
 one node per resource. A trigger without bindings links straight to its template. Each lint finding
 of the shown files goes to the node with the smallest YAML span around it (the entry in the
 EventListener, or the referenced resource); the badge shows the worst: ✖ error, ▲ warning, ● weak
-warning. Pipeline refs built from `$(tt.params.x)` are dashed but get no "?". Group and listener
-selection uses `matchLabels` only (an empty selector selects every Trigger in the project;
-`matchExpressions` and `namespaceSelector` are ignored). Of the view toggles *Collapse Nodes* (hides the text lines
+warning. Pipeline refs built from `$(tt.params.x)` are dashed but get no "?". Of the view toggles *Collapse Nodes* (hides the text lines
 and ports) and *Literal Values* apply.
+
+The listener and its groups select Trigger resources as the sink does (`TriggerSelection`,
+tektoncd-triggers `pkg/sink/sink.go` 362-409):
+
+- `labelSelector`: all `matchLabels` and `matchExpressions` must hold; an empty one selects every
+  Trigger. An expression that Kubernetes rejects selects nothing.
+- `namespaceSelector.matchNames`: the Triggers in those namespaces; `["*"]` means all namespaces.
+- Without `matchNames`: the Triggers in the EventListener's own namespace, and only if there is a
+  `labelSelector`.
+- Deviation: YAML that is applied with `-n` has no `metadata.namespace`. A namespace that isn't
+  written is unknown, so it excludes nothing.
 
 ### 8.5 Where a Task or StepAction is used
 
@@ -924,6 +933,7 @@ issue #10.
 | Child pipelines | Child Pipeline params/workspaces reuse S002–S006 (same messages, "Pipeline 'x'"); S022 is only the cycle. An embedded `pipelineSpec` opens in its own graph tab too, found by its pipeline task's name |
 | StepAction rules | All StepAction checks are one rule, TKN-S021, in *Params & workspaces*; missing and extra step params are errors because Tekton fails the TaskRun on both. StepActions also get the container best practices (B001/B002/B004/B007/B013, B005, B009) |
 | Triggers rules | S025 and S027 are in *Params & workspaces*. Trigger refs resolve like task refs (same file, project index, directory sources), never remotely. Interceptors and CEL are not checked (§13) |
+| Trigger selection | By label and namespace as the sink does (§8.4), except that a namespace that isn't written in the YAML excludes nothing: it is unknown until the file is applied |
 | TaskRun | Modelled so TriggerTemplates can lint the runs they create (S026); a standalone TaskRun gets the same rules: S015 for required params and workspaces, S004 on values (an object value is merged with the param's default first, as Tekton does), taskSpec checked like an inline task that receives the run's params. Any `taskRef` kind other than ClusterTask means Task, as in Tekton's TaskRun reconciler |
 | Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
 | Graph preview | Pipeline YAML opens in `TextEditorWithPreview` (via the experimental `TextEditorWithPreviewProvider`), text-only by default; the preview follows the caret within its file |

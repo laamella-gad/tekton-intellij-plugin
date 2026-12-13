@@ -35,7 +35,7 @@ data class ElementNode(
 /**
  * Builds the EventListener view: EventListener → triggerGroups → Triggers → bindings → templates →
  * the runs in `resourcetemplates` → the Pipelines/Tasks they reference. A shared ref is one node.
- * Trigger resources are found by the listener's and its groups' `matchLabels` among [triggers].
+ * Trigger resources are found by the listener's and its groups' selectors among [triggers] ([TriggerSelection]).
  *
  * The same view starts at other trigger kinds (design §8.4):
  * - a Trigger: its own chain, bindings → template → runs → targets.
@@ -103,7 +103,6 @@ object TriggerGraphBuilder {
         fun specPorts(params: List<ParamSpec>) = params.map { Port(it.name, it.type, PortState.BOUND, it.default?.display(), it.default?.display(), it.nameSource) }
         fun valuePorts(params: List<ParamValue>) = params.map { Port(it.name, null, PortState.BOUND, it.value.display(), it.value.display(), it.nameSource) }
         fun key(r: TektonResource) = "${r.kind}:${r.source.file}#${r.name}"
-        fun selects(labels: Map<String, String>, match: Map<String, String>) = match.all { (k, v) -> labels[k] == v }
         fun interceptorLines(list: List<Interceptor>) = list.map(Interceptors::line)
         // The sink creates the resources with the trigger's own service account, if it names one (pkg/sink/sink.go:450, 597-610).
         fun triggerLines(ts: TriggerSpec) = interceptorLines(ts.interceptors) + listOfNotNull(ts.serviceAccountName?.let { "runs as $it" })
@@ -261,7 +260,7 @@ object TriggerGraphBuilder {
         }
 
         fun listener(el: EventListener) = node(key(el), "EventListener", el.name, EL, el.nameSource,
-            el.matchLabels?.let { m -> listOf("selects " + m.entries.joinToString(", ") { "${it.key}=${it.value}" }.ifEmpty { "all Triggers" }) } ?: emptyList(),
+            listOfNotNull(TriggerSelection.line(el.selector)),
             el, false, listOf(el.source))
 
         // A template with nothing in front of it: its params' sources are unknown here.
@@ -273,12 +272,12 @@ object TriggerGraphBuilder {
                 el.triggers.forEachIndexed { i, ts -> trigger(rootId, el, ts, i) }
                 el.groups.forEach { g ->
                     val gid = node("${key(el)}/group:${g.name}", "triggerGroup", g.name, GROUP, g.source,
-                        interceptorLines(g.interceptors) + ("selects " + g.matchLabels.entries.joinToString(", ") { "${it.key}=${it.value}" }.ifEmpty { "all Triggers" }),
+                        interceptorLines(g.interceptors) + (TriggerSelection.line(g.selector) ?: "selects no Triggers"),
                         span = listOf(g.source))
                     edge(rootId, gid)
-                    triggers.filter { selects(it.labels, g.matchLabels) }.forEach { resourceTrigger(gid, it) }
+                    triggers.filter { TriggerSelection.selects(g.selector, el, it) }.forEach { resourceTrigger(gid, it) }
                 }
-                el.matchLabels?.let { m -> triggers.filter { selects(it.labels, m) }.forEach { resourceTrigger(rootId, it) } }
+                triggers.filter { TriggerSelection.selects(el.selector, el, it) }.forEach { resourceTrigger(rootId, it) }
             }
             is Trigger -> resourceTrigger(null, root)
             is TriggerTemplate -> {

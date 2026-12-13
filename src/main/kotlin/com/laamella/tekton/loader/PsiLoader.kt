@@ -98,17 +98,17 @@ object PsiLoader {
                     api, kind, name,
                     spec = spec?.let { triggerSpec(it) } ?: TriggerSpec(null, emptyList(), null, emptyList(), src(top)),
                     labels = strings(meta?.map("labels")),
-                    source = src(top), nameSource = nameSrc,
+                    source = src(top), nameSource = nameSrc, namespace = namespace?.text,
                 )
                 "EventListener" -> EventListener(
                     api, kind, name,
                     triggers = spec?.seq("triggers").maps().map { triggerSpec(it) },
                     groups = spec?.seq("triggerGroups").maps().map { g ->
                         TriggerGroup(g.str("name") ?: "", interceptors(g.seq("interceptors")),
-                            strings(g.map("triggerSelector")?.map("labelSelector")?.map("matchLabels")), src(g))
+                            triggerSelector(g.map("triggerSelector")), src(g))
                     },
                     source = src(top), nameSource = nameSrc,
-                    matchLabels = spec?.map("labelSelector")?.let { strings(it.map("matchLabels")) },
+                    selector = triggerSelector(spec), namespace = namespace?.text,
                 )
                 else -> OtherResource(api, kind, name, src(top), nameSrc)
             }
@@ -173,6 +173,19 @@ object PsiLoader {
             is YAMLSequence -> v.items.map { plain(it.value) }
             is YAMLMapping -> v.keyValues.associate { it.keyText to plain(it.value) }
             else -> null
+        }
+
+        /** The `labelSelector` and `namespaceSelector` in [m] (an EventListener spec or a group's `triggerSelector`). */
+        fun triggerSelector(m: YAMLMapping?): TriggerSelector {
+            fun list(s: YAMLSequence?) = s?.items?.mapNotNull { (it.value as? YAMLScalar)?.textValue } ?: emptyList()
+            return TriggerSelector(
+                m?.map("labelSelector")?.let { l ->
+                    LabelSelector(strings(l.map("matchLabels")), l.seq("matchExpressions").maps().map { e ->
+                        LabelExpression(e.str("key") ?: "", e.str("operator") ?: "", list(e.seq("values")))
+                    })
+                },
+                list(m?.map("namespaceSelector")?.seq("matchNames")),
+            )
         }
 
         fun strings(m: YAMLMapping?): Map<String, String> = m?.keyValues

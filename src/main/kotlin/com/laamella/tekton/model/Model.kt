@@ -384,10 +384,21 @@ data class Trigger(
     val labels: Map<String, String>,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
+    /** `metadata.namespace`, if written. */
+    val namespace: String? = null,
 ) : TektonResource
 
-/** An EventListener `triggerGroups` entry: shared interceptors, Triggers selected by [matchLabels]. */
-data class TriggerGroup(val name: String, val interceptors: List<Interceptor>, val matchLabels: Map<String, String>, val source: SourceRef)
+/** A `matchExpressions` entry. */
+data class LabelExpression(val key: String, val operator: String, val values: List<String>)
+
+/** A `labelSelector`: a Trigger must match all of it, so an empty one matches every Trigger. */
+data class LabelSelector(val matchLabels: Map<String, String>, val matchExpressions: List<LabelExpression>)
+
+/** Which Trigger resources are served: the `labelSelector`, if any, and `namespaceSelector.matchNames`. */
+data class TriggerSelector(val labels: LabelSelector?, val namespaces: List<String>)
+
+/** An EventListener `triggerGroups` entry: shared interceptors, Triggers selected by [selector]. */
+data class TriggerGroup(val name: String, val interceptors: List<Interceptor>, val selector: TriggerSelector, val source: SourceRef)
 
 data class EventListener(
     override val apiVersion: String,
@@ -397,8 +408,10 @@ data class EventListener(
     val groups: List<TriggerGroup>,
     override val source: SourceRef,
     override val nameSource: SourceRef = source,
-    /** `spec.labelSelector.matchLabels`: Trigger resources this listener also serves. */
-    val matchLabels: Map<String, String>? = null,
+    /** `spec.labelSelector` and `spec.namespaceSelector`: Trigger resources this listener also serves. */
+    val selector: TriggerSelector = TriggerSelector(null, emptyList()),
+    /** `metadata.namespace`, if written. */
+    val namespace: String? = null,
 ) : TektonResource
 
 /** Any other Tekton kind (CustomRun, Interceptors, ...): recognised and listed, not modelled. */
