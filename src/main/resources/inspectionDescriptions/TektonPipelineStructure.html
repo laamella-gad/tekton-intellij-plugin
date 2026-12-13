@@ -1,4 +1,4 @@
 <html><body>
 Reports structural errors: cycles (S009), duplicate names, params and workspaces (S010), invalid Kubernetes, step, param and result names (S011), pipeline tasks and runs without exactly one ref or spec (S012), malformed when expressions (S016), inconsistent timeouts (S018), cycles of child pipelines (S022), Pipelines-in-Pipelines needing alpha features (S023) custom tasks (S024) and specs Tekton rejects: Tasks without steps, steps or sidecars without an image, script with command, Pipelines without tasks (S029).
-<p>Rule ids match the Tekton plugin design (TKN-Sxxx). Suppress with a <code># noinspection TektonPipelineStructure</code> comment.</p>
+<p>Rule ids match the Tekton plugin design (TKN-Sxxx). To turn these checks off, disable this inspection or change its severity in Settings | Editor | Inspections | Tekton; the inspection profile can be shared with the team.</p>
 </body></html>

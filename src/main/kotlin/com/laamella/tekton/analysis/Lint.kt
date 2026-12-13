@@ -56,7 +56,7 @@ object Lint {
     val TT_PARAM = Regex("""\$\(tt\.params\.([_a-zA-Z][_a-zA-Z0-9.-]*)\)""")
 
     fun categoryOf(ruleId: String): LintCategory = when (ruleId) {
-        "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020" -> LintCategory.REFERENCES
+        "TKN-S001", "TKN-S005", "TKN-S007", "TKN-S008", "TKN-S013", "TKN-S020", "TKN-S030" -> LintCategory.REFERENCES
         "TKN-S002", "TKN-S003", "TKN-S004", "TKN-S006", "TKN-S014", "TKN-S015", "TKN-S017", "TKN-S021", "TKN-S025", "TKN-S027" -> LintCategory.PARAMS_WORKSPACES
         "TKN-S019" -> LintCategory.DEPRECATED
         "TKN-S028" -> LintCategory.SYNTAX
@@ -168,7 +168,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
     /** A Trigger, TriggerBinding or TriggerTemplate by name; S027 when it is not in the project. */
     fun triggerRef(name: String, kind: String, src: SourceRef): TektonResource? {
         val ref = Ref.Local(name, kind, src)
-        ctx.resolver.resolve(ref, false)?.let { return it }
+        ctx.resolver.resolve(ref, false)?.let { ambiguous(ref, false, it); return it }
         val why = ctx.resolver.whyNot(ref, false)
         if (why == Unresolved.Pending || why == Unresolved.Ignored) return null
         // Cluster-scoped bindings are often installed once per cluster, not kept with the trigger.
@@ -225,6 +225,20 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
 
     fun eventListener(el: EventListener) {
         el.triggers.forEach { triggerSpec(it) }
+    }
+
+    /**
+     * TKN-S030: [ref] resolved to [found], but other project files define it just as well, so which one the
+     * plugin uses is arbitrary. In a cluster a name is unique per kind and namespace (the API server rejects a
+     * second one), so Tekton never chooses and accepts the ref: a warning.
+     */
+    fun ambiguous(ref: Ref, wantPipeline: Boolean, found: TektonResource) {
+        val files = ctx.resolver.ambiguous(ref, wantPipeline, found)
+        if (files.size < 2) return
+        val what = if (wantPipeline) "Pipeline" else (ref as? Ref.Local)?.kind ?: "Task"
+        add("TKN-S030", Severity.WARNING,
+            "$what '${(ref as? Ref.Local)?.name}' is defined in ${files.size} files; using ${files[0]}, also in ${files.drop(1).joinToString(", ")}",
+            ref.source)
     }
 
     /** TKN-S001 (design §6.3): error for a plain name found nowhere, warning for remote refs. */
@@ -289,7 +303,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             }
             when (val sa = ctx.resolver.resolve(ref, false)) {
                 null -> unresolved(ref, false)
-                is StepAction -> stepParams(step, sa)
+                is StepAction -> { ambiguous(ref, false, sa); stepParams(step, sa) }
                 else -> {}
             }
         }
@@ -585,6 +599,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
             if (ref != null && !(ref is Ref.Local && "$(" in ref.name)) unresolved(ref, false)
             return
         }
+        if (ref != null && r.taskSpec == null) ambiguous(ref, false, t)
         val passed = r.params.map { it.name }.toSet()
         val typed = r.params.map { ParamSpec(it.name, typeOf(it.value), it.value, null, it.source, it.nameSource, implicit = true) }
         if (r.taskSpec != null) taskBody(t, passed, r.workspaces.map { it.name }.toSet(), standalone = false, passed = passed, extraSpecs = typed)
@@ -690,6 +705,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
                 add("TKN-S019", Severity.ERROR, CLUSTER_TASK_REMOVED, ref.source)
             val target = target(pt)
             if (anyRef != null && target == null) unresolved(anyRef, pt.target is TaskTarget.PipelineByRef)
+            if (anyRef != null && target != null) ambiguous(anyRef, pt.target is TaskTarget.PipelineByRef, target)
             (pt.target as? TaskTarget.Custom)?.let(::custom)
             runAfter(pt, isFinally)
             whens(pt)

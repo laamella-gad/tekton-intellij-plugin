@@ -3,6 +3,7 @@ package com.laamella.tekton.ide
 import com.laamella.tekton.analysis.Finding
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiFile
 import com.laamella.tekton.analysis.GraphBuilder
@@ -31,7 +32,21 @@ object TektonModel {
             override fun whyNot(ref: Ref, wantPipeline: Boolean) = lookup(ref, wantPipeline).why
             override fun alsoIn(ref: Ref, wantPipeline: Boolean, found: TektonResource) =
                 sources.alsoIn(ref, wantPipeline, found.source.file).map { it.toString() }
+
+            override fun ambiguous(ref: Ref, wantPipeline: Boolean, found: TektonResource): List<String> {
+                if (ref !is Ref.Local || found.source.file == context?.virtualFile?.url) return emptyList()
+                val all = TektonResourceIndex.findAll(project, if (wantPipeline) PIPELINE_KINDS else listOf(ref.kind ?: "Task"), ref.name)
+                val ties = Versions.ties(all, ref.version, context?.virtualFile?.url, found)
+                return if (ties.isEmpty()) emptyList() else (listOf(found) + ties).map { label(project, it.source.file) }
+            }
         }
+    }
+
+    /** A file URL as a path relative to the project, or the full path outside it. */
+    private fun label(project: Project, url: String): String {
+        val path = VfsUtilCore.urlToPath(url)
+        val base = project.basePath ?: return path
+        return if (path.startsWith("$base/")) path.removePrefix("$base/") else path
     }
 
     /**

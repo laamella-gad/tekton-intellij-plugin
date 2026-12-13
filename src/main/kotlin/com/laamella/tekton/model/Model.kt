@@ -439,6 +439,12 @@ fun interface TaskResolver {
      */
     fun alsoIn(ref: Ref, wantPipeline: Boolean, found: TektonResource): List<String> = emptyList()
 
+    /**
+     * When other project files define [ref] just as well as [found] ([Versions.ties]): the files, [found]'s
+     * first, as labels for display. Empty when the choice is clear.
+     */
+    fun ambiguous(ref: Ref, wantPipeline: Boolean, found: TektonResource): List<String> = emptyList()
+
     companion object {
         val NONE = TaskResolver { _, _ -> null }
 
@@ -462,8 +468,8 @@ object Versions {
     private val FIXTURE = Regex("/(golden|testdata|test-data|fixtures?)/")
 
     /**
-     * No version, `current` or `latest`: the highest version (the first candidate when none has a
-     * version). Any other version: the candidate with exactly that version, or null when absent.
+     * No version, `current` or `latest`: the highest version (on a tie, the last candidate found; see
+     * [ties]). Any other version: the candidate with exactly that version, or null when absent.
      *
      * When [from] (the referencing file) is given, two heuristics apply first: resources under a
      * test-fixture folder (`golden`, `testdata`, `fixtures`) only match refs from inside that same
@@ -471,6 +477,30 @@ object Versions {
      * so `task/x/0.2/tests/p.yaml` gets `task/x/0.2/x.yaml`.
      */
     fun pick(all: List<TektonResource>, wanted: String?, from: String? = null): TektonResource? {
+        val candidates = narrow(all, wanted, from)
+        if (candidates.isEmpty()) return null
+        if (wanted == null || wanted == "current" || wanted == "latest") {
+            if (candidates.size == 1) return candidates[0]
+            return candidates.withIndex().maxWithOrNull(compareBy<IndexedValue<TektonResource>, String?>(::compare) { of(it.value) }
+                .thenByDescending { it.index })?.value
+        }
+        // Konflux asks for the minor version (`0.1`) of a folder `x/0.1/` whose label is the full
+        // version (`0.1.2`): an exact label wins, then the folder, then the highest label `wanted.*`.
+        return candidates.firstOrNull { it.version == wanted }
+            ?: candidates.firstOrNull { folder(it) == wanted }
+            ?: candidates.filter { it.version?.startsWith("$wanted.") == true }.maxWithOrNull(compareBy(::compare) { it.version })
+    }
+
+    /**
+     * The candidates other than [picked] that [pick] found just as good: same version, same folder
+     * nearness to [from]. [pick] chose among them by the order they were found, so the choice is
+     * arbitrary (TKN-S030). In a cluster a name is unique per kind and namespace, so Tekton itself
+     * never has to choose.
+     */
+    fun ties(all: List<TektonResource>, wanted: String?, from: String?, picked: TektonResource): List<TektonResource> =
+        narrow(all, wanted, from).filter { it !== picked && of(it) == of(picked) && folder(it) == folder(picked) }
+
+    private fun narrow(all: List<TektonResource>, wanted: String?, from: String?): List<TektonResource> {
         var candidates = all
         if (from != null) {
             candidates = candidates.filter { r ->
@@ -483,17 +513,7 @@ object Versions {
                 candidates = candidates.filter { shared[it] == best }
             }
         }
-        if (candidates.isEmpty()) return null
-        if (wanted == null || wanted == "current" || wanted == "latest") {
-            if (candidates.size == 1) return candidates[0]
-            return candidates.withIndex().maxWithOrNull(compareBy<IndexedValue<TektonResource>, String?>(::compare) { of(it.value) }
-                .thenByDescending { it.index })?.value
-        }
-        // Konflux asks for the minor version (`0.1`) of a folder `x/0.1/` whose label is the full
-        // version (`0.1.2`): an exact label wins, then the folder, then the highest label `wanted.*`.
-        return candidates.firstOrNull { it.version == wanted }
-            ?: candidates.firstOrNull { folder(it) == wanted }
-            ?: candidates.filter { it.version?.startsWith("$wanted.") == true }.maxWithOrNull(compareBy(::compare) { it.version })
+        return candidates
     }
 
     private fun folder(r: TektonResource): String? = FOLDER.findAll(r.source.file).lastOrNull()?.groupValues?.get(1)

@@ -820,6 +820,46 @@ class LintTest : BasePlatformTestCase() {
         assertTrue(infos.any { it.description?.contains("[S019]") == true })
     }
 
+    /** TKN-S030: a ref that two project files define equally well is picked arbitrarily, so it is reported. */
+    fun testAmbiguousRefIsAWarning() {
+        fun task(name: String) = """
+            apiVersion: tekton.dev/v1
+            kind: Task
+            metadata:
+              name: $name
+            spec:
+              steps:
+                - image: alpine:3
+        """.trimIndent()
+        myFixture.addFileToProject("a/build.yaml", task("build"))
+        myFixture.addFileToProject("b/build.yaml", task("build"))
+        // `near` has one copy next to the pipeline, which is the clear choice (Versions.pick prefers shared folders).
+        myFixture.addFileToProject("p/near.yaml", task("near"))
+        myFixture.addFileToProject("c/near.yaml", task("near"))
+        myFixture.enableInspections(TektonReferencesInspection())
+        val f = myFixture.addFileToProject("p/pipeline.yaml", """
+            apiVersion: tekton.dev/v1
+            kind: Pipeline
+            metadata:
+              name: p
+            spec:
+              tasks:
+                - name: one
+                  taskRef:
+                    name: build
+                - name: two
+                  taskRef:
+                    name: near
+        """.trimIndent())
+        myFixture.configureFromExistingVirtualFile(f.virtualFile)
+        val s030 = myFixture.doHighlighting().filter { it.description?.contains("[S030]") == true }
+        assertEquals(1, s030.size)
+        assertEquals(com.intellij.lang.annotation.HighlightSeverity.WARNING, s030[0].severity)
+        assertEquals("build", myFixture.file.text.substring(s030[0].startOffset, s030[0].endOffset))
+        assertTrue(s030[0].description, s030[0].description.contains("defined in 2 files"))
+        assertTrue(s030[0].description, s030[0].description.contains("a/build.yaml") && s030[0].description.contains("b/build.yaml"))
+    }
+
     fun testGotoDeclaration() {
         val f = myFixture.configureByText("g.yaml", """
             apiVersion: tekton.dev/v1
