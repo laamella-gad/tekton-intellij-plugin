@@ -625,8 +625,8 @@ the node tooltip).
   finally band stretches to cover moved finally tasks. *Reset Layout* drops the offsets.
 - Toolbar counters: pipeline-level issues (unused params etc.) that belong to no task; click jumps
   to the first one.
-- Graph tabs exist for Pipelines and PipelineRuns (TriggerTemplates, showing the graph of the
-  embedded PipelineRun's pipeline, are planned). The caret in a Task selects the nodes using it.
+- Graph tabs exist for Pipelines, PipelineRuns and EventListeners; Triggers, TriggerTemplates and
+  (Cluster)TriggerBindings open the EventListener view starting at themselves (§8.4). The caret in a Task selects the nodes using it.
   Graph tabs survive a restart: their files live in a read-only `tekton-graph://` file system whose
   URL holds the kind, name, YAML file URL and tab title, since the IDE reopens tabs by URL. A tab whose
   YAML file is gone is not reopened.
@@ -867,15 +867,19 @@ Rule severities: native inspection profile (no custom UI).
 4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
 5. **M5 — Best practices** *(done)*: TKN-B001..B011 and B013, one inspection each; B012 with M6.
 6. **M6 — Extended kinds** *(done)*: StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4), TKN-B012.
-7. **M7 — Marketplace release:** signing, Plugin Verifier, listing, docs.
-8. **Later:** Helm renderer, PipelineRun → TaskRun views.
-
-**Reminders** (wanted, not yet planned into a milestone):
-
-- **Task usages:** from a Task (or StepAction), see which Pipelines use it and navigate to them, e.g.
-  a gutter icon on the Task's `kind:` line listing the pipelines and the `taskRef`s that resolve to it,
-  and *Find Usages* on the Task name. Must use the same resolver as the graph (§6.2), so a ref counts
-  only if it really resolves to this Task, not merely to one with the same name.
+7. **M7 — Marketplace release:**
+   - [x] Plugin icon (`META-INF/pluginIcon.svg`, `_dark`), change notes, `LICENSE` (EPL-2.0), `README.md`.
+   - [x] Live source fetches checked (`TEKTON_LIVE=1`).
+   - [x] Ambiguous refs reported (TKN-S030).
+   - [ ] Plugin Verifier clean. Not configured in Gradle on purpose: the `recommended()` IDEs take about 6 GB
+     of disk each (archive plus unpacked copy).
+   - [ ] runIde smoke test of the graph, EventListener view, usages popup and inspections; the built zip
+     installed in a normal IDE.
+   - [ ] First upload by hand on the Marketplace (reviewed by JetBrains). Signing and `publishPlugin`
+     afterwards: GitHub issue #10.
+8. **After the first release:** tracked as GitHub issues #1–#10 (port order, trigger details, steps
+   graph, Find Usages, structure view grouping, kustomize (M4), Helm, PipelineRun → TaskRun view,
+   publishing from Gradle).
 
 ## 13. Decisions log
 
@@ -887,6 +891,8 @@ Rule severities: native inspection profile (no custom UI).
 | Selection keeps edge widths | Highlighted edges were drawn 1px wider; with 2.5px structure edges that read as every line growing. Dimming the rest is the only selection cue for edges (user's choice) |
 | Arrow heads outside port dots | An edge into a port ends at the dot's rim, so its arrow head is not hidden under the dot (user's request; dropping arrows was the alternative) |
 | Ambiguous refs | TKN-S030, warning (user's choice). Not a Tekton rule: a cluster cannot hold two resources of one kind and name in a namespace, so this only arises from how a repo is laid out. Copies told apart by version or by folder nearness are not reported. Project files only; task sources keep their "also in (shadowed)" note |
+| License | EPL-2.0, as the author's Nim plugin (user's choice) |
+| Plugin icon | A small pipeline graph (one node feeding two) in the New UI blue; not Tekton's logo, which is a trademark (user's choice) |
 | Tekton parity | Every lint rule and all graph drawing logic follow Tekton's source code (validation in `pkg/apis/pipeline/v1/*_validation.go`, run-time behaviour in `pkg/reconciler/`, variables in `pkg/substitution/`), checked against it, never guessed. Rules Tekton enforces are errors. Deviations: param and result name format is a warning, though Tekton rejects it |
 | Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
