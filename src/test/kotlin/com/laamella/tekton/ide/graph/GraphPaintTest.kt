@@ -48,6 +48,24 @@ class GraphPaintTest : BasePlatformTestCase() {
         }
     }
 
+    /** Seen in the IDE: after "Fit" a horizontal scrollbar stayed, for a graph one pixel wider than the viewport. */
+    fun testFittedGraphNeedsNoScrollbar() {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        c.setGraph(TektonModel.graph(project, p, f), keepSelection = false)
+        val full = c.preferredSize
+        val viewport = javax.swing.JViewport().apply { view = c }
+        for (less in 1..200) {
+            viewport.setSize(full.width - less, full.height * 2)
+            c.fit()
+            assertTrue("width ${c.preferredSize.width} in ${viewport.width}", c.preferredSize.width <= viewport.width)
+            viewport.setSize(full.width * 2, full.height - less)
+            c.fit()
+            assertTrue("height ${c.preferredSize.height} in ${viewport.height}", c.preferredSize.height <= viewport.height)
+        }
+    }
+
     fun testDraggingANodeMovesItAndReportsOffsets() {
         val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
         val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()

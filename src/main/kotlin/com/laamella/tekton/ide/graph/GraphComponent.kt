@@ -19,6 +19,7 @@ import java.awt.geom.RoundRectangle2D
 import javax.swing.*
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.ceil
 
 /** What is selected in the graph: a node, or one port (whose value is traced). */
 sealed interface Selection {
@@ -156,7 +157,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
 
     override fun getPreferredSize(): Dimension {
         val l = layout ?: return Dimension(100, 100)
-        return Dimension((l.width * scale).toInt() + 1, (l.height * scale).toInt() + 1)
+        // Rounded up, except for floating-point noise: a fitted graph must not be a pixel wider than the viewport.
+        fun px(units: Int) = ceil(units * scale - 1e-6).toInt()
+        return Dimension(px(l.width), px(l.height))
     }
 
     // ---- Scrollable: fill the viewport when smaller than it.
