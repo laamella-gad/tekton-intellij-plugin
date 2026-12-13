@@ -16,6 +16,7 @@ import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.*
 import com.intellij.ui.JBColor
@@ -199,10 +200,13 @@ class TektonGraphPanel(
             shown to TektonModel.pipelineOf(project, r, file)?.let { TektonModel.graph(project, it, file) }
         }.inSmartMode(project).expireWith(this).finishOnUiThread(ModalityState.any()) { result ->
             val shown = result?.first
-            if (shown != wanted) target = shown
+            // An editor opened for one resource keeps it while it is gone, so it comes back when the resource does.
+            val lost = wanted?.takeIf { shown == null && follow == null }
+            if (shown != wanted && lost == null) target = shown
             val key = shown?.let { keyOf(it) }
             graphKey = key
-            graph.setGraph(result?.second, keepSelection && shown == wanted, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap())
+            graph.setGraph(result?.second, keepSelection && shown == wanted, key?.let { TektonViewSettings.getInstance(project).offsets(it) } ?: emptyMap(),
+                lost?.let { "${it.kind} ${it.name} in ${VfsUtilCore.urlToPath(it.fileUrl).substringAfterLast('/')}" })
             if (!keepSelection || shown != wanted) info.text = "<html>${InfoText.HINT}</html>"
             pendingNode?.let { id -> if (result?.second?.node(id) != null) { pendingNode = null; graph.select(Selection.OfNode(id)) } }
         }.submit(AppExecutorUtil.getAppExecutorService())

@@ -42,10 +42,13 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     /** False until the first [setGraph]: the editor builds its graph in the background, after indexing. */
     private var loaded = false
 
+    /** What the editor was opened for but could not find, e.g. "Pipeline build in build.yaml". */
+    private var missing: String? = null
+
     /** What an empty component says: still loading, or there is nothing to show. */
     val emptyText: String
         get() = when {
-            loaded -> "Open a file with a Tekton Pipeline or PipelineRun."
+            loaded -> missing?.let { "$it not found." } ?: "Open a file with a Tekton Pipeline or PipelineRun."
             DumbService.isDumb(project) -> "Loading… (waiting for indexing)"
             else -> "Loading…"
         }
@@ -93,9 +96,11 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         addKeyListener(Keys())
     }
 
-    fun setGraph(g: PipelineGraph?, keepSelection: Boolean, offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()) {
+    fun setGraph(g: PipelineGraph?, keepSelection: Boolean, offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap(),
+                 missing: String? = null) {
         graph = g
         loaded = true
+        this.missing = missing
         this.offsets = offsets
         if (!keepSelection || selection?.let { s -> g?.node(s.node) } == null) selection = null
         relayout()

@@ -41,6 +41,24 @@ class GraphTabsTest : BasePlatformTestCase() {
         assertNull(tabs.getEditorTabTitle(project, build))
     }
 
+    /** An editor whose Pipeline is gone says which one is missing, and keeps it as its target. */
+    fun testMissingTargetIsNamed() {
+        val psi = myFixture.addFileToProject("build.yaml", pipeline("other"))
+        val provider = FileEditorProvider.EP_FILE_EDITOR_PROVIDER.extensionList.filterIsInstance<TektonGraphEditorProvider>().single()
+        val editor = provider.createEditor(project, TektonGraphFile(GraphTarget("Pipeline", "build", psi.virtualFile.url))) as TektonGraphEditor
+        try {
+            val c = com.intellij.util.ui.UIUtil.findComponentOfType(editor.panel, GraphComponent::class.java)!!
+            repeat(3) {
+                com.intellij.openapi.application.impl.NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+                com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            }
+            assertEquals("Pipeline build in build.yaml not found.", c.emptyText)
+            assertEquals("build", editor.panel.target?.name)
+        } finally {
+            Disposer.dispose(editor)
+        }
+    }
+
     fun testEmbeddedChildPipelineOpensInItsOwnTab() {
         val parent = myFixture.addFileToProject("parent.yaml", """
             apiVersion: tekton.dev/v1
