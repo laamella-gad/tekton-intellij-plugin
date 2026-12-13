@@ -13,8 +13,10 @@ import com.laamella.tekton.model.SourceRef
 import java.awt.*
 import java.awt.Point
 import java.awt.event.*
-import java.awt.geom.CubicCurve2D
+import java.awt.geom.Line2D
 import java.awt.geom.Path2D
+import java.awt.geom.PathIterator
+import java.awt.geom.Point2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.*
 import kotlin.math.abs
@@ -121,7 +123,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
 
     private fun applyOffsets() {
         val old = layout
-        layout = baseLayout?.moved(offsets, cropped)
+        layout = baseLayout?.moved(offsets, cropped, dragging = dragSize != null)
         if (old?.width != layout?.width || old?.height != layout?.height) revalidate()
         repaint()
     }
@@ -307,17 +309,9 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         // A selection dims the edges off its flow; the rest keep their color and width.
         g.color = if (sel && !hi) Colors.dim(color) else color
         g.stroke = stroke
-        val path = Path2D.Double()
         // An edge into a port stops at the dot's rim, so the arrow head stays outside the dot instead of under it.
         val pts = if (r.toPort) r.points.dropLast(1) + r.points.last().let { it.copy(x = it.x - PORT_R - 1) } else r.points
-        path.moveTo(pts[0].x.toDouble(), pts[0].y.toDouble())
-        for (i in 0 until pts.size - 1) {
-            val a = pts[i]
-            val b = pts[i + 1]
-            val dx = max(30.0, (b.x - a.x) * 0.5)
-            path.append(CubicCurve2D.Double(a.x.toDouble(), a.y.toDouble(), a.x + dx, a.y.toDouble(), b.x - dx, b.y.toDouble(),
-                b.x.toDouble(), b.y.toDouble()), true)
-        }
+        val path = if (r.around) roundedPath(pts) else curvedPath(pts)
         g.draw(path)
         // Arrow head at the end, larger for thick edges.
         val end = pts.last()
@@ -336,6 +330,39 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             g.drawString("×${r.edges.size}", (a.x + mid.x) / 2 + 4, (a.y + mid.y) / 2 - 4)
         }
     }
+
+    private fun curvedPath(pts: List<com.laamella.tekton.analysis.Point>): Path2D {
+        val path = Path2D.Double()
+        path.moveTo(pts[0].x.toDouble(), pts[0].y.toDouble())
+        for ((a, b) in pts.zipWithNext()) {
+            val dx = max(30.0, (b.x - a.x) * 0.5)
+            path.curveTo(a.x + dx, a.y.toDouble(), b.x - dx, b.y.toDouble(), b.x.toDouble(), b.y.toDouble())
+        }
+        return path
+    }
+
+    /** Straight lines through [pts] with rounded corners. */
+    private fun roundedPath(pts: List<com.laamella.tekton.analysis.Point>): Path2D {
+        val path = Path2D.Double()
+        path.moveTo(pts[0].x.toDouble(), pts[0].y.toDouble())
+        for (i in 1 until pts.size - 1) {
+            val p = pts[i]
+            val before = p.distance(pts[i - 1])
+            val after = p.distance(pts[i + 1])
+            if (before == 0.0 || after == 0.0) continue
+            val radius = minOf(8.0, before / 2, after / 2)
+            fun towards(o: com.laamella.tekton.analysis.Point, d: Double) = Point2D.Double(p.x + (o.x - p.x) * radius / d, p.y + (o.y - p.y) * radius / d)
+            val a = towards(pts[i - 1], before)
+            val b = towards(pts[i + 1], after)
+            path.lineTo(a.x, a.y)
+            path.quadTo(p.x.toDouble(), p.y.toDouble(), b.x, b.y)
+        }
+        path.lineTo(pts.last().x.toDouble(), pts.last().y.toDouble())
+        return path
+    }
+
+    private fun com.laamella.tekton.analysis.Point.distance(o: com.laamella.tekton.analysis.Point) =
+        Point2D.distance(x.toDouble(), y.toDouble(), o.x.toDouble(), o.y.toDouble())
 
     private fun paintNode(g: Graphics2D, l: GraphLayout, b: NodeBox) {
         val m = l.metrics
@@ -518,28 +545,21 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     }
 
     private fun edgeAt(l: GraphLayout, p: Point): EdgeRoute? {
-        // Cheap hit test: distance to the polyline through the route points, sampled along the curve.
-        for (r in l.edges) {
-            val pts = r.points
-            for (i in 0 until pts.size - 1) {
-                val a = pts[i]
-                val b = pts[i + 1]
-                val dx = max(30.0, (b.x - a.x) * 0.5)
-                val c = CubicCurve2D.Double(a.x.toDouble(), a.y.toDouble(), a.x + dx, a.y.toDouble(), b.x - dx, b.y.toDouble(), b.x.toDouble(), b.y.toDouble())
-                for (k in 0..24) {
-                    val t = k / 24.0
-                    val x = bez(c.x1, c.ctrlx1, c.ctrlx2, c.x2, t)
-                    val y = bez(c.y1, c.ctrly1, c.ctrly2, c.y2, t)
-                    if (abs(x - p.x) < 5 && abs(y - p.y) < 5) return r
-                }
+        // Hit test on the drawn line, flattened to straight pieces.
+        return l.edges.firstOrNull { r ->
+            val line = (if (r.around) roundedPath(r.points) else curvedPath(r.points)).getPathIterator(null, 1.0)
+            val c = DoubleArray(6)
+            var x = 0.0
+            var y = 0.0
+            var hit = false
+            while (!line.isDone && !hit) {
+                if (line.currentSegment(c) == PathIterator.SEG_LINETO) hit = Line2D.ptSegDist(x, y, c[0], c[1], p.x.toDouble(), p.y.toDouble()) < 5
+                x = c[0]
+                y = c[1]
+                line.next()
             }
+            hit
         }
-        return null
-    }
-
-    private fun bez(a: Double, b: Double, c: Double, d: Double, t: Double): Double {
-        val u = 1 - t
-        return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d
     }
 
     // ---------------------------------------------------------------- navigation
@@ -606,7 +626,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         override fun mouseReleased(e: MouseEvent) {
             if (e.isPopupTrigger) popup(e)
             if (dragNode != null && dragged) onOffsetsChanged(offsets)
-            if (dragSize != null) { dragSize = null; revalidate() }
+            if (dragSize != null) { dragSize = null; applyOffsets(); revalidate() }
             if (dragNode != null) cursor = Cursor.getDefaultCursor()
             dragStart = null
             dragNode = null

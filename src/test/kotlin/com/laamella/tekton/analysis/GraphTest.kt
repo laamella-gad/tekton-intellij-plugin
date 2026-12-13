@@ -457,14 +457,42 @@ class GraphTest : BasePlatformTestCase() {
         val margin = base.metrics.margin
         // Everything on one spot, so the canvas must be about as large as the largest node.
         val l = base.moved(base.nodes.associate { it.node.id to Point(40 - it.x, 40 - it.y) })
-        assertEquals(40 + l.nodes.maxOf { it.w } + margin, l.width)
-        assertEquals(40 + l.nodes.maxOf { it.h } + margin, l.height)
+        val corners = l.edges.flatMap { it.points.drop(1).dropLast(1) }
+        assertEquals((l.nodes.map { it.x + it.w } + corners.map { it.x }).max() + margin, l.width)
+        assertEquals((l.nodes.map { it.y + it.h } + corners.map { it.y + l.metrics.dummyHeight / 2 }).max() + margin, l.height)
+        assertTrue(l.width < base.width)
         assertTrue(l.finallyBand!!.let { it.x >= 0 && it.y >= 0 && it.x + it.w <= l.width && it.y + it.h <= l.height })
         // Cropping removes the space on the left and top too, and keeps the arrangement.
         val away = base.moved(base.nodes.associate { it.node.id to Point(700, 500) }, crop = true)
         assertEquals(base.nodes.map { it.node.id to Point(it.x, it.y) }, away.nodes.map { it.node.id to Point(it.x, it.y) })
         assertEquals(base.width to base.height, away.width to away.height)
         assertEquals(base.finallyBand, away.finallyBand)
+    }
+
+    /** Issue #23: a line back to the left was drawn behind its own two nodes. */
+    fun testLinesBackToTheLeftGoAroundTheirNodes() {
+        val base = GraphLayouter.layout(graph(), ViewOptions(), { t, _ -> t.length * 7 })
+        val target = base.nodes.first { it.node.id == "build" }
+        val sources = base.edges.filter { it.edges.first().to.node == "build" }.map { it.edges.first().from.node }.toSet()
+        assertFalse(sources.isEmpty())
+        // Below, above and beside the nodes it depends on; each time to the left of them.
+        for (dy in listOf(900, -900, 0)) {
+            val l = base.moved(mapOf("build" to Point(-target.x - 600, dy)))
+            assertTrue(l.edges.flatMap { it.points }.all { it.x in 0..l.width && it.y in 0..l.height })
+            val back = l.edges.filter { it.edges.first().to.node == "build" }
+            assertEquals(sources, back.map { it.edges.first().from.node }.toSet())
+            for (r in back) {
+                val ends = l.nodes.filter { it.node.id == r.edges.first().from.node || it.node.id == "build" }
+                for ((a, b) in r.points.zipWithNext()) {
+                    assertTrue("horizontal or vertical", a.x == b.x || a.y == b.y)
+                    for (n in ends) assertFalse("dy $dy: $a-$b runs behind ${n.node.id}",
+                        maxOf(a.x, b.x) > n.x && minOf(a.x, b.x) < n.x + n.w && maxOf(a.y, b.y) > n.y && minOf(a.y, b.y) < n.y + n.h)
+                }
+            }
+            // Every line has its own lane.
+            assertEquals(back.size, back.map { it.points[2].y }.distinct().size)
+            assertEquals(back.size, back.map { it.points[3].x }.distinct().size)
+        }
     }
 
     fun testIndexFindsResources() {

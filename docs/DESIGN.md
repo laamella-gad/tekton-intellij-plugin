@@ -623,7 +623,9 @@ the node tooltip).
 - Drag a node to move it. Moves are stored as per-node offsets on top of the automatic layout
   (`GraphLayout.moved`), per graph (file + resource) in workspace state, so they
   survive edits and view toggles; offsets of vanished nodes are ignored. Edges follow: an edge keeps
-  its waypoints only while both ends moved together, else it runs straight between the ports. The
+  its waypoints only while both ends moved together, else it runs straight between the ports. An edge
+  whose end lies left of its start runs around its two nodes instead, in a lane of its own (`Detours`,
+  issue #23); other nodes in the way are not avoided. The
   finally band follows moved finally tasks and spans the height of the graph. When the automatic layout has changed since a
   move, an offset can end above or left of the canvas; the whole graph then shifts right and down to fit,
   which keeps the arrangement. The canvas ends a margin after the rightmost and lowest node or edge, and

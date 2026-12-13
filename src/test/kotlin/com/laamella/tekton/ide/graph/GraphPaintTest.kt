@@ -134,9 +134,11 @@ class GraphPaintTest : BasePlatformTestCase() {
         c.fit()
         val l = c.layout!!
         val margin = l.metrics.margin
-        assertEquals(margin, l.nodes.minOf { it.x })
+        // Lines between nodes in one column run around them.
+        val corners = l.edges.flatMap { it.points }.map { it.x }
+        assertEquals(margin, (l.nodes.map { it.x } + corners).min())
         assertEquals(margin, l.nodes.minOf { it.y })
-        assertEquals(l.nodes.maxOf { it.x + it.w } + margin, l.width)
+        assertEquals((l.nodes.map { it.x + it.w } + corners).max() + margin, l.width)
         assertEquals(l.nodes.maxOf { it.y + it.h } + margin, l.height)
         assertEquals("fitting does not change the saved moves", offsets, c.offsets)
     }

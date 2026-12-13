@@ -47,9 +47,10 @@ data class Point(val x: Int, val y: Int)
 
 /**
  * A drawn edge; [edges] holds more than one edge when collapsed nodes merge parallel edges. [toPort] says the
- * route ends on a port dot rather than on a node's header.
+ * route ends on a port dot rather than on a node's header. [around] says the points are the corners of a line
+ * that runs around its two nodes, because its end lies left of its start; otherwise a curve runs through them.
  */
-data class EdgeRoute(val edges: List<Edge>, val points: List<Point>, val toPort: Boolean = false) {
+data class EdgeRoute(val edges: List<Edge>, val points: List<Point>, val toPort: Boolean = false, val around: Boolean = false) {
     val kind get() = edges.first().kind
 }
 
@@ -66,7 +67,7 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
      * This layout with nodes moved by the user ([offsets] by node id, in layout units). Offsets of
      * nodes that are not in the layout are ignored. A moved node is painted on top; edges keep their
      * waypoints only while both ends moved by the same amount, otherwise they run directly between
-     * the ports. The finally band follows moved finally tasks and spans the height of the graph.
+     * the ports, or around the two nodes when they have to run back to the left ([Detours]). The finally band follows moved finally tasks and spans the height of the graph.
      *
      * The canvas ends a margin after the rightmost and lowest thing drawn, also when that is smaller than the
      * automatic layout. Empty space on the left and top stays, unless [crop] is set: removing it moves every
@@ -74,15 +75,16 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
      *
      * The automatic layout may have changed since the user moved a node, so an offset can end above or
      * left of the canvas. The whole graph then shifts right and down ([shift]), which keeps its arrangement.
+     * It also shifts to show lines that run around a node at the left side, but not while [dragging].
      */
-    fun moved(offsets: Map<String, Point>, crop: Boolean = false): GraphLayout {
+    fun moved(offsets: Map<String, Point>, crop: Boolean = false, dragging: Boolean = false): GraphLayout {
         val off = offsets.filter { (id, o) -> (o.x != 0 || o.y != 0) && nodes.any { it.node.id == id } }
         if (off.isEmpty()) return this
         fun of(id: String) = off[id] ?: Point(0, 0)
         val boxes = nodes.map { b ->
             b.movedBy(of(b.node.id))
         }.sortedBy { it.node.id in off }
-        val routes = edges.map { r ->
+        val direct = edges.map { r ->
             val a = of(r.edges.first().from.node)
             val b = of(r.edges.first().to.node)
             if (a == Point(0, 0) && b == Point(0, 0)) return@map r
@@ -91,11 +93,12 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
             val mids = if (a == b) r.points.subList(1, r.points.size - 1).map { Point(it.x + a.x, it.y + a.y) } else emptyList()
             r.copy(points = listOf(start) + mids + end)
         }
+        val routes = Detours.route(direct, boxes)
         // Waypoints count with the height of the dummy they stand for, as in the automatic layout.
         val mids = routes.flatMap { it.points.drop(1).dropLast(1) }
         val half = metrics.dummyHeight / 2
-        val minX = (boxes.map { it.x } + mids.map { it.x }).min()
-        val minY = (boxes.map { it.y } + mids.map { it.y - half }).min()
+        val minX = (boxes.map { it.x } + if (dragging) emptyList() else mids.map { it.x }).min()
+        val minY = (boxes.map { it.y } + if (dragging) emptyList() else mids.map { it.y - half }).min()
         val w = (boxes.map { it.x + it.w } + mids.map { it.x }).max() + metrics.margin
         val h = (boxes.map { it.y + it.h } + mids.map { it.y + half }).max() + metrics.margin
         val band = finallyBand?.let { band ->
@@ -127,6 +130,88 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
         /** The least position of a moved node: inside the canvas, with room above for the finally band label. */
         const val MIN_X = 14
         const val MIN_Y = 24
+    }
+}
+
+/**
+ * Lines whose end lies left of their start, which only happens after the user moved nodes. A curve would run
+ * behind both nodes, so such a line leaves to the right, crosses through the space between the two nodes (or
+ * below both, when they are beside each other) and enters its target from the left. Lines that share a node or
+ * that space each get their own lane, ordered so that lines which need not cross don't. Other nodes in the way
+ * are not avoided.
+ */
+private object Detours {
+    private const val LANE = 8
+    /** From a node to its nearest lane: room for the rounded corner, and on the left for the arrow head too. */
+    private const val OUT = 14
+    private const val IN = 24
+
+    private class Detour(val route: EdgeRoute, val from: NodeBox, val to: NodeBox) {
+        val start = route.points.first()
+        val end = route.points.last()
+        val up = to.y + to.h + LANE <= from.y
+        val between = up || from.y + from.h + LANE <= to.y
+        var right = 0
+        var left = 0
+        var lane = 0
+    }
+
+    private class Lane(val x1: Int, val x2: Int, val y: Int)
+
+    fun route(routes: List<EdgeRoute>, boxes: List<NodeBox>): List<EdgeRoute> {
+        val byId = boxes.associateBy { it.node.id }
+        val detours = routes.filter { it.points.size == 2 && it.points[1].x < it.points[0].x }.mapNotNull { r ->
+            val e = r.edges.first()
+            Detour(r, byId[e.from.node] ?: return@mapNotNull null, byId[e.to.node] ?: return@mapNotNull null)
+        }
+        if (detours.isEmpty()) return routes
+
+        // Beside the nodes, the line that starts or ends furthest from the crossing space is the outermost.
+        for (ds in detours.groupBy { it.from }.values) {
+            val (up, down) = ds.partition { it.up }
+            (down.sortedByDescending { it.start.y } + up.sortedBy { it.start.y })
+                .forEachIndexed { i, d -> d.right = d.from.x + d.from.w + OUT + i * LANE }
+        }
+        for (ds in detours.groupBy { it.to }.values) {
+            val (fromAbove, fromBelow) = ds.partition { it.between && !it.up }
+            (fromAbove.sortedBy { it.end.y } + fromBelow.sortedByDescending { it.end.y })
+                .forEachIndexed { i, d -> d.left = d.to.x - IN - i * LANE }
+        }
+
+        val used = ArrayList<Lane>()
+        for (ds in detours.groupBy { it.from to it.to }.values) {
+            val lanes = ds.sortedByDescending { it.start.y }
+            val a = lanes.first().from
+            val b = lanes.first().to
+            val x1 = lanes.minOf { it.left }
+            val x2 = lanes.maxOf { it.right }
+            val depth = (lanes.size - 1) * LANE
+            val first: List<Int>
+            if (lanes.first().between) {
+                val top = minOf(a.y + a.h, b.y + b.h)
+                val bottom = maxOf(a.y, b.y)
+                val mid = (top + bottom - depth) / 2
+                // The middle of the space, else as near to it as other lines allow.
+                first = (listOf(mid) + (1..(bottom - top) / LANE).flatMap { listOf(mid + it * LANE, mid - it * LANE) })
+                    .filter { it == mid || (it > top && it + depth < bottom) }
+            } else {
+                val below = maxOf(a.y + a.h, b.y + b.h) + OUT
+                first = (0..used.size + detours.size).map { below + it * LANE }
+            }
+            fun free(y: Int) = lanes.indices.none { i ->
+                used.any { it.x1 < x2 && x1 < it.x2 && kotlin.math.abs(it.y - (y + i * LANE)) < LANE }
+            }
+            val y = first.firstOrNull(::free) ?: first.first()
+            lanes.forEachIndexed { i, d ->
+                d.lane = y + i * LANE
+                used += Lane(d.left, d.right, d.lane)
+            }
+        }
+        val routed = detours.associate { d ->
+            d.route to d.route.copy(around = true, points = listOf(d.start, Point(d.right, d.start.y), Point(d.right, d.lane),
+                Point(d.left, d.lane), Point(d.left, d.end.y), d.end))
+        }
+        return routes.map { routed[it] ?: it }
     }
 }
 
