@@ -4,7 +4,9 @@ IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (incl
 kustomize overlays) and reports definition errors and best-practice violations as
 native IDE inspections.
 
-Status: M1 implemented (model, loader, index, graph view, structure view). M2 implemented: TKN-S001..S020, S028, S029 and S030 as five inspections (`analysis/Lint.kt`, `ide/lint/`), go-to-declaration. M6 implemented: StepActions (S021, step refs resolved like taskRefs, S001); Pipelines-in-Pipelines (S022, S023); custom tasks (S024); Triggers model, TaskRun model, S025–S027, B012; EventListener view (`analysis/TriggerGraph.kt`). M3 implemented: task sources (`sources/`, `ide/sources/`), cache, Add source / Ignore fixes, settings page. M4 (optional) not started. M5 implemented: TKN-B001..B011 and B013 (`analysis/BestPractices.kt`), one inspection per rule; B012 implemented with M6.
+Status: the graph, EventListener view, task sources, static lint and best-practice rules are implemented.
+Rendering kustomize overlays (§5, issue #7) and Helm charts (§5.4, issue #8) is not. Open work is tracked in the
+[GitHub issues](https://github.com/laamella-gad/tekton-intellij-plugin/issues).
 
 ## 1. Goals and non-goals
 
@@ -694,8 +696,8 @@ pipeline.yaml
   key `YAML` are tried in order and a `null` result falls through to the language structure view,
   so registering with `order="first"` is enough.
 - Built directly on the YAML PSI (same header checks as the loader, §4), so every element is the
-  PSI node itself and navigation/autoscroll need no extra code. M1 ships the alphabetical sorter
-  only; the stage grouper and the filters come later.
+  PSI node itself and navigation/autoscroll need no extra code. It has an alphabetical sorter
+  only; grouping by stage and filters are issue #6.
 
 ### 8.4 EventListener view
 
@@ -861,27 +863,21 @@ Rule severities: native inspection profile (no custom UI).
 - v1beta1 ↔ v1 fixtures for the same pipeline must yield the same findings (except TKN-S019).
 - CI: Plugin Verifier against 2025.1 and latest release/EAP.
 
-## 12. Milestones
+## 12. Releases
 
-1. **M1 — Model + graph view** *(done)*: PSI loader, index, graph builder, layered layout, painted graph view with navigation, structure view.
-2. **M2 — Static lint** *(done)*: `$(...)` parser, TKN-S rules, inspections, go-to-declaration.
-3. **M3 — Resolution** *(done)*: task sources (dir, git, hub, OCI), scopes, cache, unresolved-ref inspection + *Add source* / *Ignore*.
-4. **M4 — Kustomize** *(optional)*: renderer, source mapping, ExternalAnnotator, rendered view. Not required for a release; M5–M7 do not depend on it.
-5. **M5 — Best practices** *(done)*: TKN-B001..B011 and B013, one inspection each; B012 with M6.
-6. **M6 — Extended kinds** *(done)*: StepActions, Pipelines-in-Pipelines, custom tasks, Triggers, EventListener view (§8.4), TKN-B012.
-7. **M7 — Marketplace release:**
-   - [x] Plugin icon (`META-INF/pluginIcon.svg`, `_dark`), change notes, `LICENSE` (EPL-2.0), `README.md`.
-   - [x] Live source fetches checked (`TEKTON_LIVE=1`).
-   - [x] Ambiguous refs reported (TKN-S030).
-   - [ ] Plugin Verifier clean. Not configured in Gradle on purpose: the `recommended()` IDEs take about 6 GB
-     of disk each (archive plus unpacked copy).
-   - [ ] runIde smoke test of the graph, EventListener view, usages popup and inspections; the built zip
-     installed in a normal IDE.
-   - [ ] First upload by hand on the Marketplace (reviewed by JetBrains). Signing and `publishPlugin`
-     afterwards: GitHub issue #10.
-8. **After the first release:** tracked as GitHub issues #1–#10 (port order, trigger details, steps
-   graph, Find Usages, structure view grouping, kustomize (M4), Helm, PipelineRun → TaskRun view,
-   publishing from Gradle).
+Each release has a GitHub milestone named after its version; its issues are the release notes.
+
+Before a release:
+
+- Run the live source fetches (`TEKTON_LIVE=1`).
+- Run the Plugin Verifier. It is not configured in Gradle on purpose: the `recommended()` IDEs take about
+  6 GB of disk each (archive plus unpacked copy).
+- Smoke test the graph, EventListener view, usages popup and inspections with `runIde`, and install the built
+  zip in a normal IDE.
+- Update the change notes in `build.gradle.kts`; the Marketplace shows those.
+
+The first upload to the Marketplace is done by hand and reviewed by JetBrains. Publishing from Gradle is
+issue #10.
 
 ## 13. Decisions log
 
@@ -896,7 +892,7 @@ Rule severities: native inspection profile (no custom UI).
 | License | EPL-2.0, as the author's Nim plugin (user's choice) |
 | Plugin icon | A small pipeline graph (one node feeding two) in the New UI blue; not Tekton's logo, which is a trademark (user's choice) |
 | Tekton parity | Every lint rule and all graph drawing logic follow Tekton's source code (validation in `pkg/apis/pipeline/v1/*_validation.go`, run-time behaviour in `pkg/reconciler/`, variables in `pkg/substitution/`), checked against it, never guessed. Rules Tekton enforces are errors. Deviations: param and result name format is a warning, though Tekton rejects it |
-| Data source | Static YAML only; kustomize via binary (optional milestone M4); Helm later |
+| Data source | Static YAML only; kustomize via binary (issue #7) and Helm (issue #8) later |
 | Issue types | Static definition lint + best practices; no runtime/performance |
 | Form factor | IntelliJ plugin, Kotlin, 2025.1+ |
 | Interaction | Read-only: visualization + linting; no completion / YAML edits; the only quick fixes (Add source, Ignore) change plugin settings |
