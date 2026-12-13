@@ -8,6 +8,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
@@ -209,6 +210,7 @@ class TektonSources(private val project: Project) : Disposable {
             if (project.isDisposed) return@invokeLater
             ProgressManager.getInstance().run(object : Task.Backgroundable(project, "Fetching Tekton tasks", true) {
                 override fun run(indicator: ProgressIndicator) = drain(indicator)
+                override fun onCancel() = giveUp()
             })
         }, project.disposed)
     }
@@ -225,6 +227,7 @@ class TektonSources(private val project: Project) : Disposable {
             drainQueue(indicator, fetcher, fetched, failed) { any = true }
         } finally {
             started.expire()
+            if (any) changed()
             if (fetched.isNotEmpty() || failed.isNotEmpty()) {
                 val total = fetched.size + failed.size
                 if (failed.isEmpty()) SourceNotifications.notify(project, NotificationType.INFORMATION, "Fetched ${plural(total, "Tekton ref")}", fetched)
@@ -232,14 +235,24 @@ class TektonSources(private val project: Project) : Disposable {
                     failed + fetched, settingsLink = true)
             }
         }
-        if (any) changed()
+    }
+
+    /** The user cancelled: report what is still queued as failed, so that it is not fetched again until a refresh. */
+    private fun giveUp() {
+        while (true) {
+            val (r, _) = queue.poll() ?: break
+            failures[r.cacheKey] = CANCELLED
+            refreshed += r.cacheKey
+            inFlight.remove(r.cacheKey)
+        }
+        changed()
     }
 
     private fun drainQueue(indicator: ProgressIndicator, fetcher: Fetcher, fetched: MutableList<String>, failed: MutableList<String>, onChange: () -> Unit) {
         while (true) {
+            indicator.checkCanceled()
             val (r, s) = queue.poll() ?: break
             val what = "${r.name ?: Remotes.fileName(r) ?: r.cacheKey} from ${s.location}"
-            indicator.checkCanceled()
             indicator.text = "Fetching $what"
             try {
                 val text = fetcher.fetch(r, s)
@@ -253,12 +266,14 @@ class TektonSources(private val project: Project) : Disposable {
                     fetched += "✓ $what"
                 } else fetched += "✓ $what (unchanged)"
                 failures.remove(r.cacheKey)
-            } catch (e: FetchException) {
-                failures[r.cacheKey] = e.message ?: "fetch failed"; onChange()
-                failed += "✗ $what: ${failures[r.cacheKey]}"
-            } catch (e: java.io.IOException) {
-                failures[r.cacheKey] = e.message ?: e.javaClass.simpleName; onChange()
-                failed += "✗ $what: ${failures[r.cacheKey]}"
+            } catch (e: ProcessCanceledException) {
+                failures[r.cacheKey] = CANCELLED; onChange()
+                throw e
+            } catch (e: Exception) { // whatever a server or a ref makes go wrong: a ref left unreported is fetched again and again
+                if (e !is FetchException && e !is java.io.IOException) LOG.info("Cannot fetch $what", e)
+                val why = e.message ?: e.javaClass.simpleName
+                failures[r.cacheKey] = why; onChange()
+                failed += "✗ $what: $why"
             } finally {
                 refreshed += r.cacheKey
                 inFlight.remove(r.cacheKey)
@@ -297,6 +312,7 @@ class TektonSources(private val project: Project) : Disposable {
 
     companion object {
         private val LOG = logger<TektonSources>()
+        private const val CANCELLED = "fetching was cancelled"
 
         fun getInstance(project: Project): TektonSources = project.service()
 

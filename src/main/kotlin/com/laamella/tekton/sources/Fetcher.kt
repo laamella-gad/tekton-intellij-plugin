@@ -5,6 +5,7 @@ import com.google.gson.JsonParser
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -25,7 +26,7 @@ fun interface Http {
 
         /** Plain JDK HTTP; the IDE installs its proxy settings as the JVM's default ProxySelector. */
         val JDK = Http { url, headers ->
-            val c = URI(url).toURL().openConnection() as HttpURLConnection
+            val c = connection(url)
             c.instanceFollowRedirects = false
             c.connectTimeout = 10_000
             c.readTimeout = 30_000
@@ -43,6 +44,17 @@ fun interface Http {
             } finally {
                 c.disconnect()
             }
+        }
+
+        private fun connection(url: String): HttpURLConnection {
+            val parsed = try {
+                URI(url).toURL()
+            } catch (e: URISyntaxException) {
+                throw FetchException("Not a valid URL: $url")
+            } catch (e: IllegalArgumentException) { // not absolute
+                throw FetchException("Not a valid URL: $url")
+            }
+            return parsed.openConnection() as? HttpURLConnection ?: throw FetchException("Not an http(s) URL: $url")
         }
     }
 }

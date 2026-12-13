@@ -2,6 +2,7 @@ package com.laamella.tekton.ide.sources
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
@@ -77,12 +78,12 @@ class SourceDialog(
         val result = ProgressManager.getInstance().runProcessWithProgressSynchronously<Pair<Boolean, String>, Exception>({
             try {
                 true to Fetcher().probe(s)
+            } catch (e: ProcessCanceledException) {
+                throw e
             } catch (e: FetchException) {
                 false to (e.message ?: "failed")
-            } catch (e: java.io.IOException) {
+            } catch (e: Exception) {
                 false to (e.message?.let { "${e.javaClass.simpleName}: $it" } ?: e.javaClass.simpleName)
-            } catch (e: IllegalArgumentException) {
-                false to (e.message ?: "invalid location")
             }
         }, "Testing Task Source", true, project)
         testResult.icon = if (result.first) AllIcons.General.InspectionsOK else AllIcons.General.Error

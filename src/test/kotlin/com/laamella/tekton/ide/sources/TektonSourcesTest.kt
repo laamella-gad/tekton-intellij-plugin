@@ -137,6 +137,56 @@ class TektonSourcesTest : BasePlatformTestCase() {
         com.intellij.openapi.util.Disposer.dispose(i.disposable)
     }
 
+    private fun httpRef(url: String) =
+        Ref.Resolver("http", listOf(ParamValue("url", Value.Str(url, SourceRef.NONE), SourceRef.NONE)), SourceRef.NONE)
+
+    /** Issue #15: a URL that isn't valid failed with an exception nobody handled, so the ref stayed pending for ever. */
+    fun testMalformedUrlIsReportedAsFailed() {
+        ProjectSourcesSettings.getInstance(project).update(listOf(Source(SourceType.URL, "https://raw.example")), emptyList())
+        val sources = TektonSources.getInstance(project)
+        sources.refresh()
+        for (url in listOf("https://raw.example/{{ revision }}/clone.yaml", "https://raw.example/my task.yaml")) {
+            assertEquals(Unresolved.Pending, sources.resolveRemote(httpRef(url), false).why)
+            waitUntil("failure of $url") { sources.resolveRemote(httpRef(url), false).why is Unresolved.Failed }
+            val why = sources.resolveRemote(httpRef(url), false).why as Unresolved.Failed
+            assertTrue(why.message, why.message.contains("Not a valid URL"))
+        }
+    }
+
+    /** Issue #15: cancelling lost the ref being fetched; it stayed pending until the IDE restarted. */
+    fun testCancelledFetchIsReportedAsFailed() {
+        ProjectSourcesSettings.getInstance(project).update(listOf(Source(SourceType.URL, "https://raw.example")), emptyList())
+        val sources = TektonSources.getInstance(project)
+        sources.refresh()
+        // The fetch announces itself before the first request: cancel it there.
+        project.messageBus.connect(testRootDisposable).subscribe(com.intellij.notification.Notifications.TOPIC,
+            object : com.intellij.notification.Notifications {
+                override fun notify(notification: com.intellij.notification.Notification) {
+                    com.intellij.openapi.progress.ProgressManager.getInstance().progressIndicator?.cancel()
+                }
+            })
+        // Malformed, so that nothing is contacted should the cancel not work.
+        val refs = listOf("a", "b").map { httpRef("https://raw.example/{{ $it }}.yaml") }
+        refs.forEach { assertEquals(Unresolved.Pending, sources.resolveRemote(it, false).why) }
+        for (ref in refs) {
+            waitUntil("cancel") { sources.resolveRemote(ref, false).why is Unresolved.Failed }
+            assertEquals("fetching was cancelled", (sources.resolveRemote(ref, false).why as Unresolved.Failed).message)
+        }
+    }
+
+    /** Issue #15: the Test button showed an internal error for a location that isn't a valid URL. */
+    fun testTestButtonReportsAMalformedLocation() {
+        val d = SourceDialog(project, Source(SourceType.URL, "https://raw.example/my tasks"), false, "Add")
+        try {
+            val center = SourceDialog::class.java.getDeclaredMethod("createCenterPanel").apply { isAccessible = true }.invoke(d) as javax.swing.JComponent
+            com.intellij.util.ui.UIUtil.findComponentsOfType(center, javax.swing.JButton::class.java).single { it.text == "Test" }.doClick()
+            val texts = com.intellij.util.ui.UIUtil.findComponentsOfType(center, javax.swing.JLabel::class.java).map { it.text.orEmpty() }
+            assertTrue(texts.toString(), texts.any { it.contains("Not a valid URL") })
+        } finally {
+            com.intellij.openapi.util.Disposer.dispose(d.disposable)
+        }
+    }
+
     fun testBundleLayersAreJson() {
         // OCI bundle layers hold the resource as JSON, which the YAML loader reads as flow mappings.
         val f = myFixture.configureByText("b.yaml",
