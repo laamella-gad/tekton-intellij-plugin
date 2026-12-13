@@ -42,8 +42,11 @@ data class NodeBox(val node: Node, val column: Int, val x: Int, val y: Int, val 
 
 data class Point(val x: Int, val y: Int)
 
-/** A drawn edge; [edges] holds more than one edge when collapsed nodes merge parallel edges. */
-data class EdgeRoute(val edges: List<Edge>, val points: List<Point>) {
+/**
+ * A drawn edge; [edges] holds more than one edge when collapsed nodes merge parallel edges. [toPort] says the
+ * route ends on a port dot rather than on a node's header.
+ */
+data class EdgeRoute(val edges: List<Edge>, val points: List<Point>, val toPort: Boolean = false) {
     val kind get() = edges.first().kind
 }
 
@@ -232,9 +235,10 @@ object GraphLayouter {
             val b = boxes[e.to.node] ?: return@mapNotNull null
             val ws = e.kind == EdgeKind.WORKSPACE
             val start = anchor(a, e.from.port, PortSide.OUT, ws, opts) ?: Point(a.x + a.w, a.y + m.header / 2)
-            val end = anchor(b, e.to.port, PortSide.IN, ws, opts) ?: Point(b.x, b.y + m.header / 2)
+            val toPort = anchor(b, e.to.port, PortSide.IN, ws, opts)
+            val end = toPort ?: Point(b.x, b.y + m.header / 2)
             val mids = (waypoints[r] ?: emptyList()).map { d -> Point(colX[d.column] + colWidth[d.column] / 2, y[d]!! + m.dummyHeight / 2) }
-            EdgeRoute(r, listOf(start) + mids + end)
+            EdgeRoute(r, listOf(start) + mids + end, toPort != null)
         }
 
         val finCol = if (stages.isNotEmpty() && stages.last().any { it.isFinally }) lastTaskCol else -1

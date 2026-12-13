@@ -31,6 +31,9 @@ sealed interface Selection {
  * Custom-painted pipeline graph (design §8.1). Paints a [GraphLayout] in layout coordinates scaled
  * by HiDPI scale × zoom.
  */
+/** Radius of a port dot, in layout units. */
+private const val PORT_R = 5
+
 class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     var graph: PipelineGraph? = null
         private set
@@ -275,7 +278,8 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         g.color = if (sel && !hi) Colors.dim(color) else color
         g.stroke = stroke
         val path = Path2D.Double()
-        val pts = r.points
+        // An edge into a port stops at the dot's rim, so the arrow head stays outside the dot instead of under it.
+        val pts = if (r.toPort) r.points.dropLast(1) + r.points.last().let { it.copy(x = it.x - PORT_R - 1) } else r.points
         path.moveTo(pts[0].x.toDouble(), pts[0].y.toDouble())
         for (i in 0 until pts.size - 1) {
             val a = pts[i]
@@ -410,7 +414,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         // Dot.
         val cx = p.anchorX.toDouble()
         val cy = p.anchorY.toDouble()
-        val r = 5.0
+        val r = PORT_R.toDouble()
         val dot = java.awt.geom.Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r)
         when {
             p.workspace -> { g.color = Colors.workspace; g.fill(java.awt.geom.Rectangle2D.Double(cx - 4.5, cy - 4.5, 9.0, 9.0)) }
