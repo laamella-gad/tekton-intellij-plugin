@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.laamella.tekton"
-version = "0.1.0"
+version = "0.1.1"
 
 kotlin {
     jvmToolchain(21)
@@ -42,7 +42,12 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
-            <p>First release.</p>
+            <p>0.1.1</p>
+            <ul>
+                <li>Fixed an error in IntelliJ IDEA 2026.3 while a graph is loading.</li>
+                <li>The icon that opens the graph is now an eye.</li>
+            </ul>
+            <p>0.1.0: first release</p>
             <ul>
                 <li>Pipeline graph in a split editor or its own tab: tasks, run order, param and result flow, when-guards, workspaces.</li>
                 <li>EventListener view: what each event starts, from interceptors and bindings to the runs and their pipelines.</li>
