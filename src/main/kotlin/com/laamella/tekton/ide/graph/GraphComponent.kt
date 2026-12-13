@@ -1,5 +1,6 @@
 package com.laamella.tekton.ide.graph
 
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
@@ -37,6 +38,17 @@ private const val PORT_R = 5
 class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     var graph: PipelineGraph? = null
         private set
+
+    /** False until the first [setGraph]: the editor builds its graph in the background, after indexing. */
+    private var loaded = false
+
+    /** What an empty component says: still loading, or there is nothing to show. */
+    val emptyText: String
+        get() = when {
+            loaded -> "Open a file with a Tekton Pipeline or PipelineRun."
+            DumbService.isDumb(project) -> "Loading… (waiting for indexing)"
+            else -> "Loading…"
+        }
     var layout: GraphLayout? = null
         private set
     // Volatile: the toolbar reads these in update() on a background thread.
@@ -83,6 +95,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
 
     fun setGraph(g: PipelineGraph?, keepSelection: Boolean, offsets: Map<String, com.laamella.tekton.analysis.Point> = emptyMap()) {
         graph = g
+        loaded = true
         this.offsets = offsets
         if (!keepSelection || selection?.let { s -> g?.node(s.node) } == null) selection = null
         relayout()
@@ -236,7 +249,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
                 g.color = Colors.secondary
                 g.font = JBFont.label()
                 UIUtil.applyRenderingHints(g)
-                g.drawString("Open a file with a Tekton Pipeline or PipelineRun.", JBUIScale.scale(16), JBUIScale.scale(28))
+                g.drawString(emptyText, JBUIScale.scale(16), JBUIScale.scale(28))
                 return
             }
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)

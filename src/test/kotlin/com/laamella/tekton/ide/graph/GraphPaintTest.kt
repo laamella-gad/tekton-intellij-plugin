@@ -15,6 +15,14 @@ import javax.imageio.ImageIO
 class GraphPaintTest : BasePlatformTestCase() {
     override fun getTestDataPath() = "src/test/testData"
 
+    /** Reported: an editor restored at startup said "Open a file with a Tekton Pipeline" while its graph was loading. */
+    fun testEmptyTextSaysLoadingUntilFirstGraph() {
+        val c = GraphComponent(project)
+        assertEquals("Loading…", c.emptyText)
+        c.setGraph(null, keepSelection = false)
+        assertEquals("Open a file with a Tekton Pipeline or PipelineRun.", c.emptyText)
+    }
+
     fun testPaintAllOptionCombinations() {
         val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
         val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
