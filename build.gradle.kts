@@ -48,7 +48,7 @@ intellijPlatform {
                 <li>EventListener view: what each event starts, from interceptors and bindings to the runs and their pipelines.</li>
                 <li>"Used by" gutter icon on Tasks, ClusterTasks and StepActions.</li>
                 <li>Inspections for references, params and workspaces, pipeline structure, deprecated API, variable syntax and best practices.</li>
-                <li>Task sources: local directories, git, Artifact Hub and OCI bundles, with a cache and an offline mode.</li>
+                <li>Task sources: local directories, git, Artifact Hub, OCI bundles and URL prefixes, with a cache and an offline mode.</li>
             </ul>
         """.trimIndent()
     }

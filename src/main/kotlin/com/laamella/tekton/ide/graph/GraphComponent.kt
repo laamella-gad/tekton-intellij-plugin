@@ -49,7 +49,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
     /** What an empty component says: still loading, or there is nothing to show. */
     val emptyText: String
         get() = when {
-            loaded -> missing?.let { "$it not found." } ?: "Open a file with a Tekton Pipeline or PipelineRun."
+            loaded -> missing?.let { "$it not found." } ?: "Open a file with a Tekton Pipeline, PipelineRun or EventListener."
             DumbService.isDumb(project) -> "Loading… (waiting for indexing)"
             else -> "Loading…"
         }

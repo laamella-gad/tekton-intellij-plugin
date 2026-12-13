@@ -286,7 +286,7 @@ class TriggerGraphTest : BasePlatformTestCase() {
             "cel (main only): only if body.ref == 'refs/heads/main'",
             "cel: only if it accepts the event",
             "cel: only if true",
-            "runs as deployer",
+            "creates runs as deployer",
         ), t.lines)
         // Header names as Triggers makes them canonical; extensions no binding reads are unused.
         assertEquals(listOf(

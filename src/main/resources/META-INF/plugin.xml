@@ -4,22 +4,30 @@
     <name>Tekton Pipelines: Viewer &amp; Lint</name>
     <vendor url="https://github.com/laamella-gad">Laamella Gad</vendor>
     <description><![CDATA[
-        Visualizes Tekton Pipelines as a data-flow graph and shows problems in Tekton YAML.
+        <p>Visualizes Tekton Pipelines as a data-flow graph and shows problems in Tekton YAML while you type.
+        It never edits your YAML and never connects to a cluster.</p>
+        <p>To start, open a YAML file with a Pipeline, PipelineRun or EventListener, and use the buttons at the top right
+        of the editor or the gutter icon next to <code>kind:</code>. Press Alt+Enter on an unresolved Task to add the
+        place it comes from.</p>
         <ul>
             <li>Pipeline YAML opens in a split editor (text, text + graph, or graph), and each pipeline can open in its own graph tab: tasks, run order, parameter and result flow, when-guards and workspaces.</li>
-            <li>An EventListener opens in a split editor or a graph tab showing what each event starts: trigger groups, triggers, bindings, templates, the runs they create and the pipelines those run, with problems marked. Each trigger says what its interceptors check, which service account it runs as and which event fields its bindings read. Triggers, TriggerTemplates and (Cluster)TriggerBindings open the same view starting at themselves; a binding shows every trigger that uses it.</li>
+            <li>An EventListener opens in a split editor or a graph tab showing what each event starts: trigger groups, triggers, bindings, templates, the runs they create and the pipelines those run, with problems marked. Each trigger says what its interceptors check, which service account it creates runs as and which event fields its bindings read. Triggers, TriggerTemplates and (Cluster)TriggerBindings open the same view starting at themselves; a binding shows every trigger that uses it.</li>
             <li>A Task, ClusterTask or StepAction lists where it is used (pipeline tasks, TaskRuns, steps) from its gutter icon, and jumps to the YAML or to the task in the pipeline graph.</li>
             <li>Click a port to trace where a value comes from and where it goes; double-click navigates to the YAML.</li>
             <li>Structure view for Tasks, Pipelines and PipelineRuns.</li>
             <li>Inspections for unresolved references, param and workspace mismatches, pipeline structure,
             deprecated API and malformed <code>$(...)</code> references, covering StepActions, child pipelines,
             custom tasks, TaskRuns and Triggers (TriggerTemplates, bindings, EventListeners).</li>
+            <li>Best-practice inspections: unpinned images, missing resource limits, root containers, secrets in params,
+            duplicated trigger configuration and more, each with its own switch.</li>
             <li>Task sources: resolve refs from local directories, git repositories (raw files over HTTPS),
-            Artifact Hub and OCI bundles, per project or globally, with a cache and an offline mode.</li>
+            Artifact Hub, OCI bundles and URL prefixes, per project or globally, with a cache and an offline mode.</li>
             <li>Ctrl+Click on task refs, <code>runAfter</code> entries and <code>$(...)</code> references.</li>
         </ul>
-        <p>This is a community plugin. It is not affiliated with or endorsed by the Tekton project or the
-        Continuous Delivery Foundation.</p>
+        <p>The plugin fetches only what the task sources you add serve, never something just because a YAML file names
+        its URL. For an OCI registry it uses the login in your Docker config file, if there is one.</p>
+        <p>This is a community plugin. It is not affiliated with or endorsed by the Tekton project, the
+        Continuous Delivery Foundation or JetBrains.</p>
     ]]></description>
     <depends>com.intellij.modules.platform</depends>
     <depends>org.jetbrains.plugins.yaml</depends>

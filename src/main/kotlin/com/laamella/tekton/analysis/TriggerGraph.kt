@@ -105,7 +105,7 @@ object TriggerGraphBuilder {
         fun key(r: TektonResource) = "${r.kind}:${r.source.file}#${r.name}"
         fun interceptorLines(list: List<Interceptor>) = list.map(Interceptors::line)
         // The sink creates the resources with the trigger's own service account, if it names one (pkg/sink/sink.go:450, 597-610).
-        fun triggerLines(ts: TriggerSpec) = interceptorLines(ts.interceptors) + listOfNotNull(ts.serviceAccountName?.let { "runs as $it" })
+        fun triggerLines(ts: TriggerSpec) = interceptorLines(ts.interceptors) + listOfNotNull(ts.serviceAccountName?.let { "creates runs as $it" })
 
         fun paramsOf(r: TektonResource?): List<ParamSpec>? = when (r) {
             is Pipeline -> r.params

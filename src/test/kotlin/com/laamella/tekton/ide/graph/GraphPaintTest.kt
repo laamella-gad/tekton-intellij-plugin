@@ -20,7 +20,7 @@ class GraphPaintTest : BasePlatformTestCase() {
         val c = GraphComponent(project)
         assertEquals("Loading…", c.emptyText)
         c.setGraph(null, keepSelection = false)
-        assertEquals("Open a file with a Tekton Pipeline or PipelineRun.", c.emptyText)
+        assertEquals("Open a file with a Tekton Pipeline, PipelineRun or EventListener.", c.emptyText)
     }
 
     fun testPaintAllOptionCombinations() {

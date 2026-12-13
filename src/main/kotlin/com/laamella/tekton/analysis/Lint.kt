@@ -50,7 +50,7 @@ class LintContext(
     val lenient: Boolean = false,
 )
 
-/** Static definition lint, rules TKN-S001..S023 and S028 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
+/** Static definition lint, rules TKN-S001..S030 (design §7.1), and best practices TKN-B (§7.2). PSI-free. */
 object Lint {
     /** As Tekton Triggers matches template params (`paramsRegexp`, trigger_template_validation.go:34). */
     val TT_PARAM = Regex("""\$\(tt\.params\.([_a-zA-Z][_a-zA-Z0-9.-]*)\)""")
@@ -562,7 +562,7 @@ private class Checker(val ctx: LintContext, val out: MutableList<Finding>) {
         val ref = r.pipelineRef as? Ref.Local
         // A name built from trigger params ($(tt.params.x)) is only known when the trigger fires.
         if (p == null && r.pipelineSpec == null && ref != null && "$(" !in ref.name)
-            add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR, "Pipeline '${ref.name}' not found in the project", ref.source)
+            add("TKN-S001", if (ctx.lenient) Severity.WARNING else Severity.ERROR, "Pipeline '${ref.name}' not found in the project or task sources", ref.source)
         if (p != null) {
             p.params.filter { d -> d.default == null && r.params.none { it.name == d.name } }.forEach {
                 add("TKN-S015", Severity.ERROR, "PipelineRun does not pass required param '${it.name}'", r.nameSource)
