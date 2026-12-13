@@ -622,7 +622,9 @@ the node tooltip).
   (`GraphLayout.moved`), per graph (file + resource) in workspace state, so they
   survive edits and view toggles; offsets of vanished nodes are ignored. Edges follow: an edge keeps
   its waypoints only while both ends moved together, else it runs straight between the ports. The
-  finally band stretches to cover moved finally tasks. *Reset Layout* drops the offsets.
+  finally band stretches to cover moved finally tasks. When the automatic layout has changed since a
+  move, an offset can end above or left of the canvas; the whole graph then shifts right and down to fit,
+  which keeps the arrangement. *Reset Layout* drops the offsets.
 - Toolbar counters: pipeline-level issues (unused params etc.) that belong to no task; click jumps
   to the first one.
 - Graph tabs exist for Pipelines, PipelineRuns and EventListeners; Triggers, TriggerTemplates and
@@ -906,6 +908,7 @@ Rule severities: native inspection profile (no custom UI).
 | S-rules checked against Tekton's source | Each structural check was audited against tektoncd/pipeline and tektoncd/triggers (validation webhooks and reconcilers). Error means Tekton rejects it or the run fails; checks Tekton does not make (undeclared workspace refs, duplicate results) are warnings; feature-flag-gated features (Pipelines-in-Pipelines, CEL `when`) are warnings naming the flag |
 | Restorable graph tabs | A small `VirtualFileSystem` (`tekton-graph://`) instead of `LightVirtualFile`'s `mock://`, which the IDE cannot resolve when it reopens last session's tabs; the URL carries everything needed, so nothing is stored elsewhere |
 | EventListener view | Reuses the pipeline graph's layout and painter with `ElementNode`s, rather than a second component; lint findings become node badges by YAML span. Graph keys ignore modified keystrokes, so Ctrl+F4 (close tab) reaches the IDE |
+| Moves off the canvas | The whole graph shifts to fit, rather than pushing back only the node, which could land on another (user's choice, issue #13) |
 | Manual layout | Nodes are draggable; positions are offsets on the automatic layout, remembered per graph in workspace state; *Reset Layout* toolbar button restores the automatic layout |
 | Rendering toolkit | Swing for now. JavaFX rejected (not shipped, large natives). Compose/Jewel possible later: layout code is toolkit-independent (outputs coordinates), only the painter would change |
 | External refs | Persistent task sources (dir, git, hub, OCI, URL prefix), global or project scope |

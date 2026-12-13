@@ -433,6 +433,24 @@ class GraphTest : BasePlatformTestCase() {
         assertTrue(fin.second.y + fin.second.h >= fin.first.y + fin.first.h)
     }
 
+    /** Issue #13: saved moves applied to a changed layout put a node above the canvas, where nothing could reach it. */
+    fun testMovesAboveOrLeftOfTheCanvasShiftTheWholeGraph() {
+        val base = GraphLayouter.layout(graph(), ViewOptions(), { t, _ -> t.length * 7 })
+        val l = base.moved(mapOf("build" to Point(-3000, -2000)))
+        assertTrue(l.nodes.all { it.x >= 0 && it.y >= 0 })
+        assertTrue(l.nodes.all { it.x + it.w <= l.width && it.y + it.h <= l.height })
+        assertTrue(l.edges.flatMap { it.points }.all { it.x in 0..l.width && it.y in 0..l.height })
+        assertTrue(l.finallyBand!!.let { it.x >= 0 && it.y >= 0 && it.x + it.w <= l.width && it.y + it.h <= l.height })
+        // The arrangement is kept: every other node moved by the same amount.
+        val by = base.nodes.filter { it.node.id != "build" }.map { b ->
+            l.nodes.first { it.node.id == b.node.id }.let { Point(it.x - b.x, it.y - b.y) }
+        }.distinct().single()
+        val build = base.nodes.first { it.node.id == "build" }
+        val moved = l.nodes.first { it.node.id == "build" }
+        assertEquals(Point(build.x - 3000 + by.x, build.y - 2000 + by.y), Point(moved.x, moved.y))
+        assertEquals(build.ports.map { it.anchorY - 2000 + by.y }, moved.ports.map { it.anchorY })
+    }
+
     fun testIndexFindsResources() {
         load()
         val tasks = TektonResourceIndex.find(project, listOf("Task"), "build")

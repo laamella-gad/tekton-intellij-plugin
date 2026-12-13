@@ -94,6 +94,30 @@ class GraphPaintTest : BasePlatformTestCase() {
         assertEquals(build, c.layout!!.nodes.first { it.node.id == "build" })
     }
 
+    /** Issue #13: a drag in a graph that was shifted to fit moves only the dragged node, without a jump. */
+    fun testDraggingInAShiftedGraphMovesOnlyThatNode() {
+        val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
+        val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()
+        val c = GraphComponent(project)
+        val far = com.laamella.tekton.analysis.Point(-3000, -2000)
+        c.setGraph(TektonModel.graph(project, p, f), keepSelection = false, offsets = mapOf("build" to far))
+        c.setZoom(1.0)
+        c.size = c.preferredSize
+        val before = c.layout!!.nodes.associate { it.node.id to (it.x to it.y) }
+        val build = c.layout!!.nodes.first { it.node.id == "build" }
+        val s = com.intellij.ui.scale.JBUIScale.scale(1f)
+        val x = ((build.x + build.w / 2) * s).toInt()
+        val y = ((build.y + 10) * s).toInt()
+        assertTrue("the node is on the canvas", x > 0 && y > 0)
+        for ((id, dx, dy) in listOf(Triple(MouseEvent.MOUSE_PRESSED, 0, 0), Triple(MouseEvent.MOUSE_DRAGGED, 40, 60), Triple(MouseEvent.MOUSE_RELEASED, 40, 60)))
+            c.dispatchEvent(MouseEvent(c, id, 0, if (id == MouseEvent.MOUSE_RELEASED) 0 else MouseEvent.BUTTON1_DOWN_MASK,
+                x + (dx * s).toInt(), y + (dy * s).toInt(), 1, false, MouseEvent.BUTTON1))
+        val after = c.layout!!.nodes.associate { it.node.id to (it.x to it.y) }
+        assertEquals(before - "build", after - "build")
+        assertTrue(kotlin.math.abs(build.x + 40 - after.getValue("build").first) <= 1)
+        assertTrue(kotlin.math.abs(build.y + 60 - after.getValue("build").second) <= 1)
+    }
+
     fun testDoubleClickNavigatesToThePipelineTask() {
         val f = myFixture.configureByFile("build-and-deploy.yaml") as YAMLFile
         val p = PsiLoader.load(f).map { it.resource }.filterIsInstance<Pipeline>().first()

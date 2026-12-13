@@ -590,7 +590,7 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
             if (SwingUtilities.isLeftMouseButton(e)) {
                 val p = toLayout(e.point)
                 dragNode = baseLayout?.let { layout?.nodeAt(p.x, p.y) }
-                nodeStart = dragNode?.let { offsets[it.node.id] } ?: com.laamella.tekton.analysis.Point(0, 0)
+                nodeStart = dragNode?.let { shiftedOffset(it.node.id) } ?: com.laamella.tekton.analysis.Point(0, 0)
             }
         }
 
@@ -665,12 +665,22 @@ class GraphComponent(private val project: Project) : JComponent(), Scrollable {
         }
     }
 
+    /** The node's offset from the automatic layout as it is shown, so with the [GraphLayout.shift]. */
+    private fun shiftedOffset(id: String): com.laamella.tekton.analysis.Point {
+        val o = offsets[id] ?: com.laamella.tekton.analysis.Point(0, 0)
+        val s = layout?.shift ?: return o
+        return com.laamella.tekton.analysis.Point(o.x + s.x, o.y + s.y)
+    }
+
     /** Moves [node] (as it was when the drag started, with offset [start]) by a layout-unit delta. */
     private fun moveNode(node: NodeBox, start: com.laamella.tekton.analysis.Point, dx: Int, dy: Int) {
         val base = baseLayout?.nodes?.firstOrNull { it.node.id == node.node.id } ?: return
-        // Keep the node inside the canvas, with room above for the finally band label.
-        val ox = (start.x + dx).coerceAtLeast(14 - base.x)
-        val oy = (start.y + dy).coerceAtLeast(24 - base.y)
+        // A shift that keeps the graph on the canvas becomes part of the offsets, or the other nodes would
+        // move when this drag changes it.
+        if (layout?.shift != com.laamella.tekton.analysis.Point(0, 0))
+            offsets = offsets + baseLayout?.nodes.orEmpty().associate { it.node.id to shiftedOffset(it.node.id) }
+        val ox = (start.x + dx).coerceAtLeast(GraphLayout.MIN_X - base.x)
+        val oy = (start.y + dy).coerceAtLeast(GraphLayout.MIN_Y - base.y)
         offsets = offsets + (node.node.id to com.laamella.tekton.analysis.Point(ox, oy))
         applyOffsets()
     }

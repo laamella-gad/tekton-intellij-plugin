@@ -38,6 +38,9 @@ data class PortBox(val port: Port, val side: PortSide, val workspace: Boolean,
 data class NodeBox(val node: Node, val column: Int, val x: Int, val y: Int, val w: Int, val h: Int, val ports: List<PortBox>,
                    val wsLabelY: Int?) {
     fun contains(px: Int, py: Int) = px in x..(x + w) && py in y..(y + h)
+
+    fun movedBy(o: Point) = copy(x = x + o.x, y = y + o.y, wsLabelY = wsLabelY?.let { it + o.y },
+        ports = ports.map { it.copy(anchorX = it.anchorX + o.x, anchorY = it.anchorY + o.y, rowTop = it.rowTop + o.y) })
 }
 
 data class Point(val x: Int, val y: Int)
@@ -52,8 +55,11 @@ data class EdgeRoute(val edges: List<Edge>, val points: List<Point>, val toPort:
 
 data class Rect(val x: Int, val y: Int, val w: Int, val h: Int)
 
+/**
+ * Positions of everything drawn. [shift] is how far [moved] shifted the whole graph to keep it on the canvas.
+ */
 data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val width: Int, val height: Int,
-                       val finallyBand: Rect?, val metrics: Metrics) {
+                       val finallyBand: Rect?, val metrics: Metrics, val shift: Point = Point(0, 0)) {
     fun nodeAt(x: Int, y: Int) = nodes.lastOrNull { it.contains(x, y) }
 
     /**
@@ -61,15 +67,16 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
      * nodes that are not in the layout are ignored. A moved node is painted on top; edges keep their
      * waypoints only while both ends moved by the same amount, otherwise they run directly between
      * the ports. The finally band grows to keep covering moved finally tasks.
+     *
+     * The automatic layout may have changed since the user moved a node, so an offset can end above or
+     * left of the canvas. The whole graph then shifts right and down ([shift]), which keeps its arrangement.
      */
     fun moved(offsets: Map<String, Point>): GraphLayout {
         val off = offsets.filter { (id, o) -> (o.x != 0 || o.y != 0) && nodes.any { it.node.id == id } }
         if (off.isEmpty()) return this
         fun of(id: String) = off[id] ?: Point(0, 0)
         val boxes = nodes.map { b ->
-            val o = off[b.node.id] ?: return@map b
-            b.copy(x = b.x + o.x, y = b.y + o.y, wsLabelY = b.wsLabelY?.let { it + o.y },
-                ports = b.ports.map { it.copy(anchorX = it.anchorX + o.x, anchorY = it.anchorY + o.y, rowTop = it.rowTop + o.y) })
+            b.movedBy(of(b.node.id))
         }.sortedBy { it.node.id in off }
         val routes = edges.map { r ->
             val a = of(r.edges.first().from.node)
@@ -92,13 +99,26 @@ data class GraphLayout(val nodes: List<NodeBox>, val edges: List<EdgeRoute>, val
         }
         val w = maxOf(width, boxes.maxOf { it.x + it.w } + metrics.margin, band?.let { it.x + it.w + metrics.margin } ?: 0)
         val h = maxOf(height, boxes.maxOf { it.y + it.h } + metrics.margin, band?.let { it.y + it.h + 6 } ?: 0)
-        return copy(nodes = boxes, edges = routes, width = w, height = h, finallyBand = band)
+        val shift = Point(maxOf(0, MIN_X - boxes.minOf { it.x }), maxOf(0, MIN_Y - boxes.minOf { it.y }))
+        return GraphLayout(
+            boxes.map { it.movedBy(shift) },
+            routes.map { r -> r.copy(points = r.points.map { Point(it.x + shift.x, it.y + shift.y) }) },
+            w + shift.x, h + shift.y,
+            band?.let { it.copy(x = it.x + shift.x, y = it.y + shift.y) }, metrics, shift,
+        )
     }
+
     fun portAt(x: Int, y: Int): Pair<NodeBox, PortBox>? {
         val n = nodeAt(x, y) ?: return null
         val p = n.ports.firstOrNull { y >= it.rowTop && y < it.rowTop + metrics.row &&
             (if (it.side == PortSide.IN) x < n.x + n.w / 2 else x >= n.x + n.w / 2 || it.workspace) }
         return p?.let { n to it }
+    }
+
+    companion object {
+        /** The least position of a moved node: inside the canvas, with room above for the finally band label. */
+        const val MIN_X = 14
+        const val MIN_Y = 24
     }
 }
 
