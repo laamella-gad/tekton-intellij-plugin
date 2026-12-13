@@ -1,7 +1,6 @@
 # Tekton Pipelines: Viewer & Lint — Design
 
-IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML (including
-kustomize overlays) and reports definition errors and best-practice violations as
+IntelliJ Platform plugin that visualizes Tekton pipelines from static YAML and reports definition errors and best-practice violations as
 native IDE inspections.
 
 Status: the graph, EventListener view, task sources, static lint and best-practice rules are implemented.
@@ -12,20 +11,21 @@ Rendering kustomize overlays (§5, issue #7) and Helm charts (§5.4, issue #8) i
 
 ### Goals
 
-- Draw a `Pipeline` (and the `Pipeline` behind a `PipelineRun`) as a graph in an IDE tool
-  window: tasks as nodes, dependencies as arrows, issue badges on nodes.
+- Draw a `Pipeline` (and the `Pipeline` behind a `PipelineRun`) as a graph in an editor
+  tab: tasks as nodes, dependencies as arrows, issue badges on nodes.
 - Detect **static definition errors**: broken references, missing/unknown params and
   workspaces, bad result references, cycles, type mismatches, deprecated API usage.
 - Detect **best-practice violations**: unpinned images, missing resource limits,
   privileged steps, secrets in plain params, etc.
 - Show issues the IntelliJ way: highlighting in the editor, Problems view, *Inspect Code*,
   severities configurable via the inspection profile.
-- **Read-only**: the plugin never modifies user files. No quick fixes, intentions, completion,
-  rename or generated code. Visualization and linting only.
-- Support **kustomize** by running the `kustomize` binary and mapping issues back to source files.
-- Resolve external task references (Hub/Artifact Hub, git, bundles, cluster) the way other
+- **Read-only**: the plugin never modifies user files. No completion, rename or generated code, and the
+  only quick fixes change plugin settings (§6.3). Visualization and linting only.
+- Planned: support **kustomize** by running the `kustomize` binary and mapping issues back to source
+  files (§5.3, issue #7).
+- Resolve external task references (Hub/Artifact Hub, git, bundles, http, cluster) the way other
   IntelliJ plugins treat unresolved dependencies: a warning, plus an action to register a
-  **task source** (directory, git repo, hub, OCI registry) or ignore the ref. A registered source
+  **task source** (directory, git repo, hub, OCI registry, URL prefix) or ignore the ref. A registered source
   is stored globally or per project and from then on used for **all** references. None of this
   touches project files other than the plugin's settings.
 
@@ -33,8 +33,8 @@ Rendering kustomize overlays (§5, issue #7) and Helm charts (§5.4, issue #8) i
 
 - Live cluster access, run history, logs, Tekton Results.
 - Runtime/performance analysis.
-- Any modification of user files (quick fixes, migrations, refactorings, completion,
-  suppress-comment insertion). Navigation is the only interaction.
+- Any modification of user files (fixes to the YAML, migrations, refactorings, completion,
+  suppress-comment insertion).
 - Web-based rendering (JCEF, JS layout engines) or third-party graph libraries.
 - Helm (planned later; the design keeps a seam for it — see §5.4).
 
@@ -42,15 +42,15 @@ Rendering kustomize overlays (§5, issue #7) and Helm charts (§5.4, issue #8) i
 
 | Concern | Choice |
 |---|---|
-| Language | Kotlin (coroutines for background work) |
+| Language | Kotlin |
 | Platform | IntelliJ Platform **2025.1+** (`sinceBuild = 251`), all JetBrains IDEs with the YAML plugin |
 | Build | Gradle + IntelliJ Platform Gradle Plugin 2.x |
 | YAML | Bundled `org.jetbrains.plugins.yaml` (PSI, multi-document support) |
 | Pipeline view | Custom-painted Swing `JComponent` with a small built-in layered layout; no libraries, no web stack |
-| Kustomize | External `kustomize` or `kubectl kustomize` via `GeneralCommandLine` |
+| Kustomize (planned, #7) | External `kustomize` or `kubectl kustomize` via `GeneralCommandLine` |
 | Tests | JUnit 4 (`kotlin-test-junit`, matches the platform test framework) for model/analysis; `BasePlatformTestCase` for IDE layer |
-| Distribution | JetBrains Marketplace: signed builds, Plugin Verifier in CI against supported IDE versions |
-| License | Apache-2.0 (`LICENSE` at repo root) |
+| Distribution | JetBrains Marketplace; the Plugin Verifier is run by hand before a release (§12) |
+| License | EPL-2.0 (`LICENSE` at repo root) |
 
 No hard dependency on the JetBrains Kubernetes plugin; if present, coexist (do not register
 conflicting JSON schemas for `tekton.dev`).
@@ -59,15 +59,15 @@ conflicting JSON schemas for `tekton.dev`).
 
 ```
 ┌──────────────────────────────── IDE layer (plugin) ────────────────────────────────┐
-│  Inspections / ExternalAnnotator   Tool window (graph)                Ref actions  │
+│  Inspections                       Editor tabs (graph)                Ref actions  │
 │  Settings (app + project)          Gutter "Show graph" marker         Indexes      │
 └───────────────▲──────────────────────────────▲──────────────────────────▲──────────┘
                 │                              │                          │
 ┌───────────────┴──────────┐   ┌───────────────┴───────────┐   ┌──────────┴──────────┐
 │ Loaders                  │   │ Analysis                  │   │ Resolution          │
 │  - PSI → model           │   │  - Graph builder          │   │  - Local index      │
-│  - Renderer (kustomize)  │──▶│  - Rule engine + rules    │◀──│  - Task sources     │
-│  - Source mapping        │   │  - Variable ($(...)) parser│  │  - Cache            │
+│  - Project index         │──▶│  - Rules                  │◀──│  - Task sources     │
+│                          │   │  - Variable ($(...)) parser│  │  - Cache            │
 └──────────────────────────┘   └───────────────────────────┘   └─────────────────────┘
                 │                              │
                 └──────────────┬───────────────┘
@@ -81,21 +81,21 @@ Single Gradle module (IDE-only; no CLI planned). Packages:
 - `model`, `analysis` — data model, `$(...)` parser, graph builder, rule engine, rules. Kept free
   of PSI by convention so rules can be unit-tested on hand-built models, but no strict
   isolation is enforced.
-- `loader`, `kustomize`, `resolve` — PSI loader, kustomize renderer + source mapping, task
-  sources and cache.
-- `ide` — inspections, tool window, settings, actions.
+- `loader` — PSI loader and project index.
+- `sources` — task sources: ref parsing, fetching, directory scans. No IDE classes.
+- `ide` — inspections, graph editors, structure view, usages, settings.
 
 ### 3.1 Why a separate model instead of working on PSI directly
 
-Rules need a cross-file view (Pipeline → Task in another file, kustomize-rendered output with
-no PSI at all). The model carries a `SourceRef` per node so the IDE layer can map any finding
+Rules need a cross-file view (Pipeline → Task in another file and, once kustomize is supported,
+rendered output with no PSI at all). The model carries a `SourceRef` per node so the IDE layer can map any finding
 back to PSI, regardless of whether the model came from PSI or from rendered output.
 
 ## 4. Data model
 
 ```kotlin
-data class SourceRef(val file: String, val startOffset: Int, val endOffset: Int,
-                     val origin: Origin = Origin.Direct)   // Origin.Kustomize(...) for rendered
+data class SourceRef(val file: String, val startOffset: Int, val endOffset: Int)
+// Planned with kustomize (issue #7): an origin, for findings in rendered output
 
 sealed interface TektonResource {
     val apiVersion: String; val kind: String; val name: String
@@ -211,7 +211,7 @@ Edges are created per `$(...)` reference: a param value
 and `WHEN` edges; the params/results/workspaces nodes are placed outside the layering
 (far left / far right).
 
-Used by rules (cycle detection, race checks, unused results) and drawn by the tool window (§8.1).
+Used by rules (cycle detection, race checks, unused results) and drawn by the graph editor (§8.1).
 `stages(): List<List<Node>>` groups tasks by longest-path layer; this is the column assignment for
 the drawing. Finally tasks form their own column after all stages (no explicit edges).
 
@@ -229,7 +229,9 @@ Converts a `YAMLDocument` into the model, recording `SourceRef`s from PSI ranges
 Results cached per file with `CachedValuesManager` (dependency: the PSI file). The
 project-wide model is a `CachedValue` depending on `PsiModificationTracker` + the index.
 
-### 5.3 Kustomize renderer
+### 5.3 Kustomize renderer (planned, issue #7)
+
+Not implemented; this is the plan.
 
 Trigger: a directory containing `kustomization.yaml` / `kustomization.yml` / `Kustomization`
 whose rendered output contains Tekton resources (or which the user marks as a Tekton root).
@@ -270,7 +272,7 @@ IntelliJ integration: `ExternalAnnotator` on `kustomization.yaml` and on files t
 a kustomize root — it runs out-of-band and is the standard way to surface results of external
 tools.
 
-### 5.4 Renderer seam (Helm later)
+### 5.4 Renderer seam (planned, Helm is issue #8)
 
 ```kotlin
 interface ManifestRenderer {
@@ -279,7 +281,7 @@ interface ManifestRenderer {
 }
 ```
 
-`KustomizeRenderer` is the first implementation; a `HelmRenderer` (`helm template`) plugs in
+`KustomizeRenderer` will be the first implementation; a `HelmRenderer` (`helm template`) plugs in
 later with its own (weaker) source mapping.
 
 ## 6. Reference resolution
@@ -305,8 +307,9 @@ further per-reference action.
 Ignore patterns have the same two scopes.
 
 **Network behaviour.** Once a remote source is registered, fetching for refs that match it is
-automatic (background `Task.Backgroundable`, results cached). The plugin never contacts a host
-that is not a registered source. Global kill switch "Offline mode" in application settings.
+automatic (background `Task.Backgroundable`, results cached). Only refs that a registered source serves are
+fetched; a URL is never fetched just because a YAML file names it. A fetch can also reach hosts the source
+depends on: `raw.githubusercontent.com` for GitHub, a registry's token service and blob storage, and redirects. Global kill switch "Offline mode" in application settings.
 Respects IDE proxy settings. Git and hub fetches are anonymous (public repositories only for
 now). Bundles: anonymous or docker config auth.
 
@@ -321,13 +324,14 @@ Failures are remembered until Refresh. Settings changes rescan and re-resolve.
 For a `taskRef` / `pipelineRef` / StepAction `ref`:
 
 1. **Inline** `taskSpec` / `pipelineSpec`.
-2. **Project index** (§5.1), matching kind + name. Namespaces are not compared: a cluster
+2. **The same file**, then the **project index** (§5.1), matching kind + name. Namespaces are not compared: a cluster
    decides those at apply time. A `taskRef` without `kind` means `Task` (never `ClusterTask`).
    A `taskRef` with both `apiVersion` and `kind` is a custom task (CustomRun) and is not
    resolved, even `tekton.dev/v1` + `Task`, as in Tekton's `TaskRef.IsCustomTask`.
-3. **Kustomize-rendered resources** of the same root.
-4. **Project sources**, in configured order.
-5. **Global sources**, in configured order.
+3. **Project sources**, in configured order.
+4. **Global sources**, in configured order.
+
+Kustomize-rendered resources of the same root (issue #7) would come before the sources.
 
 First match wins. Directory sources pick among same-named copies by version as below. The graph
 tooltip lists the other sources that would also serve a resolved ref ("also in", shadowed):
@@ -365,13 +369,13 @@ skipped.
 
 Reported as TKN-S001 by the references inspection: WARNING for resolver refs (no source serves
 it, or fetching failed, with the reason), ERROR for plain local `name:` refs not found in the
-project or in directory sources. Refs that are being fetched or scanned, or match an ignore
+project or in directory sources (WARNING in Pipelines-as-Code files, where it may be a Hub task). Refs that are being fetched or scanned, or match an ignore
 pattern, are not reported. Resolver refs a source does not serve but which the user never asked
 about (no source at all and not ignored) are reported once as "no task source serves …".
 
 Actions (Alt+Enter on the warning). They change only plugin settings, never the YAML:
 
-- **Add task source…** — opens the source dialog **prefilled from the ref**: git URL from a
+- **Add Tekton task source…** — opens the source dialog **prefilled from the ref**: git URL from a
   `resolver: git` ref, hub endpoint for `resolver: hub`, registry from a bundle image, URL
   prefix (the ref's directory) for `resolver: http`, or a directory chooser for plain `name:` refs.
   The type is locked to the one that can serve the ref, with the reason under it: a ref without
@@ -383,10 +387,10 @@ Actions (Alt+Enter on the warning). They change only plugin settings, never the 
   The plugin then follows that ref and reports once in a balloon what came of it: *Resolved* (with
   the file and a *Go to* link), or *Still cannot resolve* with the reason: the fetch error, not in
   the fetched content, or no source serves it (the new source does not match the ref's location).
-- **Ignore…** — adds an ignore pattern (this exact ref, or e.g. all `resolver: cluster`) at
+- **Ignore unresolved Tekton ref…** — adds an ignore pattern (this exact ref, or e.g. all `resolver: cluster`) at
   Global or Project scope. It does not insert `# noinspection` comments. Patterns are globs
   (`*`) matched against `task/<name>`, `pipeline/<name>`, `clustertask/<name>`,
-  `git/<pathInRepo>`, `hub/<name>`, `bundles/<name>`, `cluster/<name>`, `http/<url>`.
+  `stepaction/<name>`, `git/<pathInRepo>`, `hub/<name>`, `bundles/<name>`, `cluster/<name>`, `http/<url>`.
 
 **Fetch and scan feedback.** Every background fetch batch and directory scan shows a *Fetching
 Tekton refs* / *Scanning Tekton task source* balloon when it starts, replaced by the outcome when it
@@ -427,7 +431,7 @@ suppressor.
 | TKN-S003 | PipelineTask passes param the Task doesn't declare | warning |
 | TKN-S004 | Param type mismatch (string ↔ array ↔ object); object keys missing after Tekton completes the passed value with the default's keys (error); object default lacking keys, admitted but a run passing nothing fails (warning); key outside the object param's `properties` (Tekton ignores it, warning). Declarations as Tekton's webhook checks them (errors): a `type` other than string/array/object, a default of another type than the declared one, a Task or StepAction object param without `properties`. In Task steps (also embedded Tasks, with the pipeline's or run's params in scope): an array param in `name`, `image`, `workingDir`, `script`, an env value or a volume mount, or not standing alone in a `command`/`args` item; a whole object param in a step field; an object key not in `properties` | error / warning |
 | TKN-S005 | `$(params.x)` references undeclared param: error where Tekton's webhook checks (Task steps; pipeline task `params`, `matrix`, `when`; pipeline results), warning elsewhere (Tekton leaves it unreplaced) | error / warning |
-| TKN-S006 | Task workspace (non-optional) not bound; binding to unknown pipeline workspace; binding a workspace the referenced Task does not declare (the TaskRun fails; a warning for a child Pipeline) | error |
+| TKN-S006 | Task workspace (non-optional) not bound; binding to unknown pipeline workspace; binding a workspace the referenced Task does not declare (the TaskRun fails; a warning for a child Pipeline) | error / warning |
 | TKN-S007 | `$(tasks.t.results.r)`: unknown task, unknown result, a `finally` task referenced from `tasks` or from another `finally` task, or a task that runs a Pipeline (Pipelines-in-Pipelines results are rejected); `$(tasks.f.status)` of a `finally` task. In a step `script`: `$(results.r.path)` for a result the Task does not declare; `$(step.results.r.path)` for a result the step does not declare, when it declares any | error |
 | TKN-S008 | `runAfter` names an unknown task or a `finally` task, or appears on a `finally` task at all | error |
 | TKN-S009 | Cycle in `runAfter` ∪ result-ref edges | error |
@@ -436,7 +440,7 @@ suppressor.
 | TKN-S012 | Both or neither of `taskRef`/`taskSpec` (pipeline task, TaskRun); of `pipelineRef`/`pipelineSpec` (PipelineRun) | error |
 | TKN-S013 | Pipeline result value references nonexistent task result | error |
 | TKN-S014 | Unused Pipeline param / workspace / Task result; key passed to an object param without `properties` that is never referenced | weak warning |
-| TKN-S015 | PipelineRun: missing required pipeline params / workspaces, unknown pipeline. TaskRun with `taskRef`: binding a workspace the Task does not declare | error |
+| TKN-S015 | PipelineRun: missing required pipeline params / workspaces (error); binding a workspace the Pipeline does not declare (warning). TaskRun: missing required params / workspaces; with `taskRef`, binding a workspace the Task does not declare (error) | error / warning |
 | TKN-S016 | `when` malformed: an `operator` other than `in`/`notin`, empty `values`, `cel` with `input`/`operator`/`values` (an empty `input` is allowed); `cel` alone gets a warning (needs the `enable-cel-in-whenexpression` feature flag, off by default); refs to unknown results | error / warning |
 | TKN-S017 | Matrix param (`params` or `include`) also in `params`, or matrix on non-array param | error |
 | TKN-S018 | `timeouts` as Tekton validates them: not a Go duration, negative; `tasks`/`finally` over the pipeline timeout (1h when unset) or `"0"` while the pipeline timeout is finite; `tasks + finally` over the pipeline timeout, also when it is `"0"` | error |
@@ -461,21 +465,17 @@ suppressor.
 | TKN-B002 | Image not pinned by digest (opt-in, off by default) | weak warning |
 | TKN-B003 | Missing `computeResources` (requests/limits) on step and no `stepTemplate` default | weak warning |
 | TKN-B004 | `securityContext.privileged: true` or `allowPrivilegeEscalation: true` | warning |
-| TKN-B005 | Param name ends in a secret word (`password`, `passwd`, `passphrase`, `token`, `apiKey`, `privateKey`, `accessKey`, `clientSecret`; not when its description mentions a Secret, which means it names one), or any value holds a recognisable credential (GitHub/GitLab/Slack tokens, AWS/Google keys, PEM private keys) — use a Secret workspace / env `secretKeyRef` | warning |
+| TKN-B005 | Param name ends in a secret word (`password`, `passwd`, `passphrase`, `token`, `apiKey`, `privateKey`, `accessKey`, `secretKey`, `clientSecret`; not when its description mentions a Secret, which means it names one), or any value holds a recognisable credential (GitHub/GitLab/Slack tokens, AWS/Google keys, PEM private keys) — use a Secret workspace / env `secretKeyRef` | warning |
 | TKN-B006 | Two tasks without ordering (runAfter / result refs, transitively) bind the same pipeline workspace, the task's declaration is not `readOnly`, no distinct `subPath`s, and their `when` guards do not exclude each other (`in` vs `notin` same values, or `in` disjoint values). Only resolved or embedded tasks count; matrix tasks skipped (possible race). Weak: tasks may write different folders of the workspace, which the plugin cannot see | weak warning |
 | TKN-B007 | `script` with a shell shebang (`sh`, `bash`, …) and neither `-e` on the shebang nor `set -e` / `set -o errexit`, and more than one command. Scripts without a shebang are not reported: Tekton prepends `#!/bin/sh` + `set -e` to those | weak warning |
 | TKN-B008 | Hardcoded `namespace:` in Task/Pipeline definition | weak warning |
-| TKN-B009 | Missing `description` on Pipeline/Task/params | weak warning (off by default) |
+| TKN-B009 | Missing `description` on Pipeline/Task/StepAction/params | weak warning (off by default) |
 | TKN-B010 | `$(params.x)` interpolated directly into `script` (injection risk) — pass via env. Weak: harmless when only trusted callers set params | weak warning |
 | TKN-B011 | Large inline `taskSpec` (> 5 steps) — suggest extracting to Task | info |
 | TKN-B012 | Duplicated trigger configuration within one EventListener (compared on the normalized model, key order ignored): identical inline `bindings` in several Triggers (→ shared TriggerBinding); identical `interceptors` (→ `triggerGroups`); TriggerTemplates differing in ≤ 2 scalar values (→ one template with params, message names the differences); PipelineRuns repeating the same `taskRunTemplate`, `timeouts`, `workspaces` bindings or ≥ 3 identical params (→ Pipeline param defaults or kustomize; Tekton has no PipelineRun sharing). Reported on each copy, pointing to the others. Interceptors compare in order, ignoring their display `name`; templates are compared once per distinct template (a template shared by two triggers is not a copy); near-identical templates need ≥ 3 scalars and suppress the PipelineRun-field check for that pair | weak warning |
-
 | TKN-B013 | `runAsUser: 0` or `runAsNonRoot: false` (an absent `runAsNonRoot` is not reported: nearly every Task would be). Weak: some tasks need root | weak warning |
 
 One inspection per rule, in *Tekton | Best practices*; B002 and B009 are off by default.
-
-Rule set is extensible via an extension point (`tektonViewer.rule`) so teams can add rules
-later without forking.
 
 ## 8. UI
 
@@ -483,19 +483,19 @@ later without forking.
 
 The graph opens in an editor tab, not a side tool window: pipelines are wide, and a tab gets the
 full editor width and can be split next to the YAML or dragged out into its own window. One tab
-per Pipeline or PipelineRun, so several graphs can be open side by side. The tab is named after the
+per Pipeline, PipelineRun or trigger resource (§8.4), so several graphs can be open side by side. The tab is named after the
 pipeline; same-named pipelines in different folders get the differing folders appended
 (`check · 0.2`), and the tooltip shows kind, name, the pipeline's `spec.displayName` (if any) and
-file. A tab opens from the gutter icon on a
-Pipeline/PipelineRun `kind:` line. A tab always shows its own
+file. A tab opens from the gutter icon on the
+`kind:` line of a Pipeline, PipelineRun, EventListener, Trigger, TriggerTemplate or (Cluster)TriggerBinding. A tab always shows its own
 pipeline; it follows the caret only to select the nodes using the Task under it.
 
-YAML files with a Pipeline or PipelineRun also open in a split editor, like Markdown: three
+YAML files with a Pipeline, PipelineRun or EventListener also open in a split editor, like Markdown: three
 buttons switch between text, text + graph and graph. It opens text-only; the IDE remembers the
 layout per file. The preview shows the pipeline under the caret, or the file's first one, so a
 multi-document file switches graphs as the caret moves. Navigating to the YAML from graph-only
 (double-click, *Go to ...*) switches to text-only, else the caret would move in the hidden text. Which files get it is decided by a quick
-text check for a top-level `kind: Pipeline`/`PipelineRun` when the file opens (works while
+text check for a top-level `kind: Pipeline`/`PipelineRun`/`EventListener` when the file opens (works while
 indexing); a file that becomes a pipeline later gets it when reopened. The separate tabs remain
 for a full-width graph or one dragged out into its own window.
 
@@ -519,9 +519,8 @@ from task t's header; the aggregate `$(tasks.status)` draws one from every non-f
 
 ```
 ┌ Tekton ─────────────────────────────────────────────────────────────────────────────────────────┐
-│ Source: (•) files ( ) kustomize: prod                                          ✖ 1 ⚠ 1 ? 1        │
-│ [⟳] [Fit] [−][+] [Collapse nodes]  Show: [✓ Pipeline params] [✓ Pipeline results]               │
-│                                          [☐ Workspaces] [☐ Literal values]                      │
+│ [⟳] [−] [+] [Fit] [1:1] [Reset layout] │ [✓ Pipeline params] [✓ Pipeline results]               │
+│                                          [☐ Workspaces] [✓ Literal values] [☐ Collapse nodes]   │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ┌ Pipeline params ┐   ┌ clone ─── git-clone ┐   ┌ build ─────── buildah ┐   ┌ Pipeline results ┐│
 │ │        git-url ●├──▶●url          commit ●├──▶●IMAGE_TAG   IMAGE_DIGEST●├──▶●image-digest      ││
@@ -599,7 +598,7 @@ re-layout on change is cheap at this size.
 **Nodes:** rounded rectangle; header with task name and `→ <task ref>`, then ports. Badge with worst severity
 (`AllIcons.General.Error` / `Warning` / `Weak warning`). Unresolved ref: dashed border + "?".
 Custom task: distinct border style and `custom: <kind>` line. Pipelines-in-Pipelines: node with a
-"stack" marker; *Open Child Pipeline* in its context menu opens the child pipeline in its own
+"stack" marker; *Open Pipeline* in its context menu opens the child pipeline in its own
 graph tab (a cycle is marked TKN-S022). Steps are not drawn (StepAction refs appear in
 the node tooltip).
 
@@ -612,8 +611,9 @@ the node tooltip).
 - Hover port: tooltip with the same information; no tracing on hover.
 - Double-click port: navigate to the param/result in YAML (the PipelineTask param; for an output
   port, the Task's result declaration).
-- Double-click node / Enter / F4: navigate to the PipelineTask in YAML. Context menu: *Go to Task
-  definition*, *Open Child Pipeline* for Pipelines-in-Pipelines, and for unresolved nodes the §6.3 actions.
+- Double-click node / Enter / F4: navigate to the PipelineTask in YAML. Context menu: go to the
+  node's YAML, *Go to Task Definition* (or the kind it refers to), and *Open Pipeline* for a node that runs a
+  Pipeline. Unresolved refs are handled in the YAML editor (§6.3).
 - Hover tooltip: task ref, params passed, workspaces bound, results consumed/produced, `when`
   expressions, and the list of issues on that task.
 - Hover on edge: full value expression (e.g. `"$(params.registry)/app:$(tasks.clone.results.commit)"`)
@@ -627,14 +627,12 @@ the node tooltip).
   finally band stretches to cover moved finally tasks. When the automatic layout has changed since a
   move, an offset can end above or left of the canvas; the whole graph then shifts right and down to fit,
   which keeps the arrangement. *Reset Layout* drops the offsets.
-- Toolbar counters: pipeline-level issues (unused params etc.) that belong to no task; click jumps
-  to the first one.
 - Graph tabs exist for Pipelines, PipelineRuns and EventListeners; Triggers, TriggerTemplates and
   (Cluster)TriggerBindings open the EventListener view starting at themselves (§8.4). The caret in a Task selects the nodes using it.
   Graph tabs survive a restart: their files live in a read-only `tekton-graph://` file system whose
   URL holds the kind, name, YAML file URL and tab title, since the IDE reopens tabs by URL. A tab whose
   YAML file is gone is not reopened.
-- Source toggle: plain files vs a selected kustomize root (rendered).
+- Planned with kustomize (issue #7): a toggle between the plain files and a rendered kustomize root.
 
 **One node model:** every box, in this view and the EventListener view (§8.4), is read through the
 same `Node` properties: input/output/workspace ports, text lines, title, subtitle, marker colour,
@@ -646,17 +644,18 @@ declared where it goes, or with no value that Tekton accepts. A port with no val
 `= (no default)`, on any node.
 
 **Rendering:** colors from `JBColor` / the editor color scheme so light and dark themes work;
-`Graphics2D` with antialiasing; HiDPI via `JBUI.scale`. No issue list in the tool window: issues
+`Graphics2D` with antialiasing; HiDPI via `JBUI.scale`. No issue list in the graph tab: issues
 live in node badges/tooltips, in the editor, and in the standard Problems view.
 
 ### 8.2 Editor integration
 
 - Inspections highlight in editor and appear in Problems view / *Inspect Code*.
-- Gutter icon on `kind: Pipeline` → *Show graph*.
-- Ctrl+Click / Go to Declaration on `taskRef.name`, `runAfter` entries, `$(tasks.x.results.y)`,
-  `$(params.x)` via a `GotoDeclarationHandler` (navigation only; deliberately not
+- Gutter icon on the `kind:` line of every kind with a graph (§8.1) → *Show graph*; on a Task, ClusterTask or
+  StepAction, where it is used (§8.5).
+- Ctrl+Click / Go to Declaration on `taskRef.name`, `pipelineRef.name`, `runAfter` entries,
+  `$(tasks.x.results.y)`, `$(tasks.x.status)`, `$(params.x)` and `$(workspaces.w...)` via a `GotoDeclarationHandler` (navigation only; deliberately not
   `PsiReference`, which would enable rename).
-- No completion, no intentions, no JSON schema registration (it would add completion).
+- No completion, no intentions that edit YAML, no JSON schema registration (it would add completion).
 
 ### 8.3 Structure view
 
@@ -672,9 +671,9 @@ pipeline.yaml
 │  ├─ Results: image-digest
 │  ├─ Tasks
 │  │  ├─ clone → git-clone
-│  │  ├─ ✖ lint → golangci-lint
+│  │  ├─ lint → golangci-lint
 │  │  ├─ build → buildah
-│  │  └─ ⚠ deploy → deploy-task
+│  │  └─ deploy → deploy-task
 │  └─ Finally
 │     └─ notify → send-to-slack
 └─ ▣ Task deploy-task
@@ -682,13 +681,9 @@ pipeline.yaml
    └─ Steps: apply, verify (→ kubectl-apply StepAction)
 ```
 
-- One root per Tekton document; non-Tekton documents in the same file show the plain YAML
-  structure.
-- Kinds: Task, StepAction, Pipeline, PipelineRun, TaskRun, TriggerTemplate (→ resourcetemplates),
-  TriggerBinding, EventListener.
-- Severity icon on elements that have issues (from the same findings as the inspections).
-- Sorters: YAML order (default), alphabetical. Grouper for Pipeline tasks: *Group by stage*.
-  Filters: hide params / workspaces / results.
+- One root per Tekton document, of any kind, showing the params, workspaces, results, tasks, finally tasks and
+  steps it has. Other documents in the same file are left out.
+- YAML order, or sorted alphabetically.
 - Navigation, autoscroll to/from source and speed search come free from the platform.
 - Implementation: `StructureViewBuilderProvider` registered for the YAML file type
   (`com.intellij.structureViewBuilder`), returning `null` for non-Tekton files so the YAML
@@ -740,7 +735,7 @@ how an event's values travel (sketch shows headers only):
     the sink stops on any response that does not say continue (`pkg/sink/sink.go` 421-425, 578-580).
 
   A core interceptor with nothing to check shows only its name. A Trigger's `serviceAccountName` adds
-  "runs as …": the sink creates the resources with it (`sink.go` 450, 597-610). A long line is cut
+  "creates runs as …": the sink creates the resources with it (`sink.go` 450, 597-610). A long line is cut
   with "…" in the node; the info panel shows it whole.
 - Param ports, data edges port to port, as Triggers and Pipelines pass values:
   - a Trigger has one out-port per event field its bindings read: `body.…`, `header.…`, `extensions.…`,
@@ -804,7 +799,7 @@ tektoncd-triggers `pkg/sink/sink.go` 362-409):
 ### 8.5 Where a Task or StepAction is used
 
 A Task, ClusterTask or StepAction has no graph of its own (a single node adds little; a graph of its
-steps may come later). Its `kind:` key gets a "used by" gutter icon instead
+steps is issue #4). Its `kind:` key gets a "used by" gutter icon instead
 (`ide/usages/UsagesLineMarkerProvider.kt`). A click searches the project and lists the users:
 
 - pipeline tasks with a `taskRef`, in Pipelines, PipelineRun `pipelineSpec`s, embedded
@@ -823,13 +818,13 @@ PipelineRun with that task selected.
 Project level (`.idea/tekton-viewer.xml`, shareable via VCS):
 - Task sources (ordered list, §6.1).
 - Ignore patterns for unresolved refs.
-- Kustomize roots: auto-detect | explicit list; disabled roots.
+- Planned (issue #7): kustomize roots, auto-detect | explicit list; disabled roots.
 
 Application level:
 - Task sources (ordered list, §6.1), used by all projects after project sources.
 - Ignore patterns for unresolved refs.
-- Path to `kustomize` (or use `kubectl kustomize`); timeout.
-- Cache in the IDE system dir (not configurable); *Clear cache* button.
+- Planned (issue #7): path to `kustomize` (or use `kubectl kustomize`); timeout.
+- Cache in the IDE system dir (not configurable); *Clear Cache* button.
 - Offline mode (disables all fetching; cached content still used).
 
 One settings page, *Tools | Tekton Task Sources*, with two tabs (Project / Global), each listing
@@ -844,22 +839,20 @@ Rule severities: native inspection profile (no custom UI).
 
 ## 10. Performance and threading
 
-- No analysis on the EDT. Inspections are already off-EDT; the tool window builds graph + layout in
-  a coroutine / `ReadAction.nonBlocking()` with `coalesceBy` and `expireWith`.
-- Kustomize runs only on save / explicit refresh / tool-window selection, debounced; never on
+- No analysis on the EDT. Inspections are already off-EDT; the graph editor builds its graph in
+  `ReadAction.nonBlocking()` with `expireWith`.
+- Planned (issue #7): kustomize runs only on save, explicit refresh or opening a graph, debounced; never on
   each keystroke.
 - Index-based lookups only; no project-wide PSI walks.
-- Dumb mode: tool window shows "Indexing…"; inspections that need the index declare `DumbAware = false`.
+- Dumb mode: the graph says "Loading… (waiting for indexing)"; inspections are not dumb-aware, so they wait
+  for the index.
 
 ## 11. Testing
 
-- Model/analysis: fixture YAML per rule (positive + negative), golden-file tests for stage grouping, layout tests (no node
-  overlaps, edges only go left→right, deterministic output, crossing count on fixtures),
-  edge-extraction tests (one edge per `$(...)` reference, port states),
-  property tests for the `$(...)` parser.
-- `plugin`: `BasePlatformTestCase` highlighting tests (`<warning descr=...>` markup), tests that
-  only unresolved refs get (settings-only) fixes, kustomize tests with a pinned `kustomize` version in CI (skip if
-  absent), source-mapping tests for prefix/suffix, patches and nested overlays.
+- Unit tests with inline YAML, without fixture files: lint rules, best practices, ref resolution, graph
+  building and layout, the `$(...)` parser, version choice.
+- `BasePlatformTestCase` tests for the IDE parts: graph painting and interaction, split editor, graph tabs,
+  the EventListener view, usages, task sources and their dialogs.
 - Corpus test (`StressTest`, run with `TEKTON_STRESS_DIR=<dir> ./gradlew test --rerun --tests '*StressTest*'`;
   report in `build/stress/`): loads, lints, lays out and paints every file. Corpora:
   `tektoncd/pipeline` `examples/` (all valid by definition, so any non-weak finding outside
@@ -869,8 +862,7 @@ Rule severities: native inspection profile (no custom UI).
   expected, not a false positive.
 - Task sources: pure tests for ref parsing, URLs and the OCI flow against a fake HTTP client;
   `LiveFetchTest` hits GitHub, Artifact Hub and ghcr.io when `TEKTON_LIVE=1`.
-- v1beta1 ↔ v1 fixtures for the same pipeline must yield the same findings (except TKN-S019).
-- CI: Plugin Verifier against 2025.1 and latest release/EAP.
+- There is no CI; the Plugin Verifier is run by hand before a release (§12).
 
 ## 12. Releases
 
@@ -932,26 +924,26 @@ issue #10.
 | Graph navigation | Double-click (not Ctrl+Click) navigates to the YAML; a child pipeline opens in its own graph tab from the context menu, no in-place drill-down |
 | Child pipelines | Child Pipeline params/workspaces reuse S002–S006 (same messages, "Pipeline 'x'"); S022 is only the cycle. An embedded `pipelineSpec` opens in its own graph tab too, found by its pipeline task's name |
 | StepAction rules | All StepAction checks are one rule, TKN-S021, in *Params & workspaces*; missing and extra step params are errors because Tekton fails the TaskRun on both. StepActions also get the container best practices (B001/B002/B004/B007/B013, B005, B009) |
-| Triggers rules | S025 and S027 are in *Params & workspaces*. Trigger refs resolve like task refs (same file, project index, directory sources), never remotely. Interceptors and CEL are not checked (§13) |
+| Triggers rules | S025 and S027 are in *Params & workspaces*. Trigger refs resolve like task refs (same file, project index), but never from task sources: those hold only Tasks, Pipelines and StepActions. Interceptors and CEL are not checked (§13) |
 | Trigger selection | By label and namespace as the sink does (§8.4), except that a namespace that isn't written in the YAML excludes nothing: it is unknown until the file is applied |
 | TaskRun | Modelled so TriggerTemplates can lint the runs they create (S026); a standalone TaskRun gets the same rules: S015 for required params and workspaces, S004 on values (an object value is merged with the param's default first, as Tekton does), taskSpec checked like an inline task that receives the run's params. Any `taskRef` kind other than ClusterTask means Task, as in Tekton's TaskRun reconciler |
 | Graph tabs | One editor tab per pipeline, named after it (plus folders for same-named ones); no pipeline selector, no switching pipelines by caret |
 | Graph preview | Pipeline YAML opens in `TextEditorWithPreview` (via the experimental `TextEditorWithPreviewProvider`), text-only by default; the preview follows the caret within its file |
 | CLI | Never; single Gradle module |
-| Distribution / license | JetBrains Marketplace, Apache-2.0 |
+| Distribution / license | JetBrains Marketplace, EPL-2.0 |
 
-## 14. Marketplace identity (proposed)
+## 14. Marketplace identity
 
 Aligned with the existing plugin *Nim using nimlangserver* (`com.laamella.nim`, vendor Laamella Gad).
 
-| Field | Proposal | Notes |
+| Field | Value | Notes |
 |---|---|---|
 | Plugin ID | `com.laamella.tekton` | Same reverse-domain scheme, short name; **permanent once published** |
 | Display name | *Tekton Pipelines: Viewer & Lint* | Names both halves: graph view and IDE warnings/errors |
 | Vendor | Laamella Gad | Existing Marketplace vendor `laamella-gad` |
 | Source / issues | `github.com/laamella-gad/tekton-intellij-plugin` (issues: GitHub Issues) | Same owner as the Nim plugin, which moved from Codeberg to GitHub |
 | Copyright | `2026 Laamella Gad` | |
-| Description disclaimer | "Community plugin, not supported by JetBrains or the Tekton project / CD Foundation." | Same pattern as the Nim plugin |
+| Description disclaimer | "This is a community plugin. It is not affiliated with or endorsed by the Tekton project, the Continuous Delivery Foundation or JetBrains." | Same pattern as the Nim plugin |
 
 ## 15. Open questions
 

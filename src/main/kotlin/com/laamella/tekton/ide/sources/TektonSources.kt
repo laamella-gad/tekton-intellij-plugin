@@ -38,10 +38,10 @@ fun interface TektonSourcesListener {
 }
 
 /**
- * Resolves refs against the configured task sources (design §6.1, §6.2 steps 4 and 5): project
+ * Resolves refs against the configured task sources (design §6.1, §6.2 steps 3 and 4): project
  * sources, then global ones, first match wins. Reads only what is on disk or cached; anything
  * missing is fetched or scanned in the background, and the ref reports [Unresolved.Pending] until
- * then. Never contacts a host that is not a registered source.
+ * then. Fetches only refs that a registered source serves.
  */
 @Service(Service.Level.PROJECT)
 class TektonSources(private val project: Project) : Disposable {

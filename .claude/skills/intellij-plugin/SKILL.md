@@ -28,7 +28,7 @@ Distilled from Kilo's `jetbrains-ui`/`jetbrains-arch` skills and mdddj/idea-plug
   - Every listener and message-bus connection gets a parent `Disposable`: `messageBus.connect(disposable)`, `Disposer.register(parent, child)`.
   - Never use `Project` or `Application` as the parent of short-lived UI.
 - **Network:**
-  - Contact only hosts the user registered as a task source. Never fetch a URL just because a YAML file names it.
+  - Fetch only what a task source registered by the user serves. Never fetch a URL just because a YAML file names it. A fetch may go on to hosts the source depends on (GitHub raw files, registry token and storage hosts, redirects).
   - Fetch in `Task.Backgroundable`. A user-started check (the Test button) uses `runProcessWithProgressSynchronously`.
   - Offline mode disables all fetching.
   - HTTP goes through the `Http` interface, so tests swap in a fake. Live tests are opt-in (`TEKTON_LIVE=1`).
